@@ -70,6 +70,7 @@ name = "cordmic"
 version = "0.1.0"
 dependencies = [
  "keyring",
+ "libc",
  "reqwest",
  "rpassword",
  "serde",

@@ -1,5 +1,6 @@
 mod auth;
 mod config;
+mod control;
 mod ipc;
 mod rpc;
 mod session;
@@ -11,7 +12,7 @@ use std::io;
 use std::time::Duration;
 
 fn usage() -> &'static str {
-    "Usage: cordmic doctor [--client-id ID]\n       cordmic setup [--client-id ID]\n       cordmic status\n       cordmic watch\nSet DISCORD_CLIENT_ID instead of --client-id if preferred."
+    "Usage: cordmic doctor [--client-id ID]\n       cordmic setup [--client-id ID]\n       cordmic status\n       cordmic watch\n       cordmic daemon\n       cordmic mute|unmute|toggle\nSet DISCORD_CLIENT_ID instead of --client-id if preferred."
 }
 
 fn client_id(args: impl Iterator<Item = String>) -> Result<String, String> {
@@ -150,14 +151,6 @@ fn authenticated_session() -> Result<session::Session, Box<dyn Error>> {
     Ok(session)
 }
 
-fn status() -> Result<(), Box<dyn Error>> {
-    let mut session = authenticated_session()?;
-    let settings = session.command("GET_VOICE_SETTINGS", json!({}), Duration::from_secs(5))?;
-    let muted = mute_state(&settings)?;
-    println!("Microphone: {}", if muted { "muted" } else { "unmuted" });
-    Ok(())
-}
-
 fn watch() -> Result<(), Box<dyn Error>> {
     let mut session = authenticated_session()?;
     session.subscribe_voice_settings()?;
@@ -175,12 +168,22 @@ fn watch() -> Result<(), Box<dyn Error>> {
     }
 }
 
+fn print_control(action: control::Action) -> Result<(), Box<dyn Error>> {
+    let muted = control::client(action)?;
+    println!("Microphone: {}", if muted { "muted" } else { "unmuted" });
+    Ok(())
+}
+
 fn run() -> Result<(), Box<dyn Error>> {
     let mut args = env::args().skip(1);
     match args.next().as_deref() {
         Some("doctor") => doctor(&client_id(args)?),
         Some("setup") => setup(&client_id(args)?),
-        Some("status") if args.next().is_none() => status(),
+        Some("status") if args.next().is_none() => print_control(control::Action::Status),
+        Some("mute") if args.next().is_none() => print_control(control::Action::Mute),
+        Some("unmute") if args.next().is_none() => print_control(control::Action::Unmute),
+        Some("toggle") if args.next().is_none() => print_control(control::Action::Toggle),
+        Some("daemon") if args.next().is_none() => control::daemon(authenticated_session()?),
         Some("watch") if args.next().is_none() => watch(),
         _ => Err(usage().into()),
     }
