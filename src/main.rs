@@ -1,5 +1,8 @@
+mod auth;
+mod config;
 mod ipc;
 mod rpc;
+mod session;
 
 use serde_json::json;
 use std::env;
@@ -8,14 +11,11 @@ use std::io;
 use std::time::Duration;
 
 fn usage() -> &'static str {
-    "Usage: cordmic doctor [--client-id ID]\nSet DISCORD_CLIENT_ID instead of --client-id if preferred."
+    "Usage: cordmic doctor [--client-id ID]\n       cordmic setup [--client-id ID]\n       cordmic status\nSet DISCORD_CLIENT_ID instead of --client-id if preferred."
 }
 
-fn client_id() -> Result<String, String> {
-    let mut args = env::args().skip(1);
-    if args.next().as_deref() != Some("doctor") {
-        return Err(usage().into());
-    }
+fn client_id(args: impl Iterator<Item = String>) -> Result<String, String> {
+    let mut args = args;
     let mut id = None;
     while let Some(arg) = args.next() {
         if arg != "--client-id" || id.is_some() {
@@ -29,9 +29,7 @@ fn client_id() -> Result<String, String> {
     let id = id
         .or_else(|| env::var("DISCORD_CLIENT_ID").ok())
         .ok_or_else(|| format!("missing Client ID\n{}", usage()))?;
-    if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Err("Client ID must be a numeric Discord application ID".into());
-    }
+    config::validate_id(&id).map_err(|err| err.to_string())?;
     Ok(id)
 }
 
@@ -83,11 +81,90 @@ fn doctor(id: &str) -> Result<(), Box<dyn Error>> {
     .into())
 }
 
+fn setup(id: &str) -> Result<(), Box<dyn Error>> {
+    let config = config::Config {
+        client_id: id.to_owned(),
+        redirect_uri: config::REDIRECT_URI.into(),
+    };
+    println!("Enter the Client Secret for this application (input hidden):");
+    let secret = rpassword::read_password()?;
+    if secret.is_empty() {
+        return Err("Client Secret cannot be empty".into());
+    }
+    let mut session = session::Session::connect(id)?;
+    println!("Approve the Discord authorization prompt (rpc, rpc.voice.read, rpc.voice.write).");
+    let data = session.command(
+        "AUTHORIZE",
+        json!({"client_id": id, "scopes": ["rpc", "rpc.voice.read", "rpc.voice.write"]}),
+        Duration::from_secs(120),
+    )?;
+    let code = data["code"]
+        .as_str()
+        .ok_or("AUTHORIZE response has no code")?;
+    let tokens = auth::exchange_code(&config, &secret, code)?;
+    session.command(
+        "AUTHENTICATE",
+        json!({"access_token": tokens.access_token}),
+        Duration::from_secs(5),
+    )?;
+    let settings = session.command("GET_VOICE_SETTINGS", json!({}), Duration::from_secs(5))?;
+    let muted = mute_state(&settings)?;
+    auth::store_secret(id, &secret)?;
+    auth::store_tokens(id, &tokens)?;
+    config::save(&config)?;
+    println!(
+        "Setup complete. Client ID and redirect URI saved in config; secret and tokens saved in Keychain."
+    );
+    println!("Microphone: {}", if muted { "muted" } else { "unmuted" });
+    Ok(())
+}
+
+fn mute_state(settings: &serde_json::Value) -> Result<bool, Box<dyn Error>> {
+    Ok(settings["mute"]
+        .as_bool()
+        .ok_or("GET_VOICE_SETTINGS response has no mute flag")?)
+}
+
+fn status() -> Result<(), Box<dyn Error>> {
+    let config = config::load()?;
+    let mut tokens = auth::load_tokens(&config.client_id)?;
+    let mut session = session::Session::connect(&config.client_id)?;
+    let authentication = session.command(
+        "AUTHENTICATE",
+        json!({"access_token": tokens.access_token}),
+        Duration::from_secs(5),
+    );
+    if let Err(err) = authentication {
+        if !err.to_string().starts_with("Discord rejected AUTHENTICATE") {
+            return Err(err);
+        }
+        tokens = auth::refresh(&config, &tokens)
+            .map_err(|_| "could not refresh OAuth token; run `cordmic setup` again")?;
+        auth::store_tokens(&config.client_id, &tokens)?;
+        session.command(
+            "AUTHENTICATE",
+            json!({"access_token": tokens.access_token}),
+            Duration::from_secs(5),
+        )?;
+    }
+    let settings = session.command("GET_VOICE_SETTINGS", json!({}), Duration::from_secs(5))?;
+    let muted = mute_state(&settings)?;
+    println!("Microphone: {}", if muted { "muted" } else { "unmuted" });
+    Ok(())
+}
+
+fn run() -> Result<(), Box<dyn Error>> {
+    let mut args = env::args().skip(1);
+    match args.next().as_deref() {
+        Some("doctor") => doctor(&client_id(args)?),
+        Some("setup") => setup(&client_id(args)?),
+        Some("status") if args.next().is_none() => status(),
+        _ => Err(usage().into()),
+    }
+}
+
 fn main() {
-    let result = client_id()
-        .map_err(|err| err.into())
-        .and_then(|id: String| doctor(&id));
-    if let Err(err) = result {
+    if let Err(err) = run() {
         eprintln!("Error: {err}");
         std::process::exit(1);
     }
