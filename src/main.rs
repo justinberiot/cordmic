@@ -11,7 +11,7 @@ use std::io;
 use std::time::Duration;
 
 fn usage() -> &'static str {
-    "Usage: cordmic doctor [--client-id ID]\n       cordmic setup [--client-id ID]\n       cordmic status\nSet DISCORD_CLIENT_ID instead of --client-id if preferred."
+    "Usage: cordmic doctor [--client-id ID]\n       cordmic setup [--client-id ID]\n       cordmic status\n       cordmic watch\nSet DISCORD_CLIENT_ID instead of --client-id if preferred."
 }
 
 fn client_id(args: impl Iterator<Item = String>) -> Result<String, String> {
@@ -122,10 +122,10 @@ fn setup(id: &str) -> Result<(), Box<dyn Error>> {
 fn mute_state(settings: &serde_json::Value) -> Result<bool, Box<dyn Error>> {
     Ok(settings["mute"]
         .as_bool()
-        .ok_or("GET_VOICE_SETTINGS response has no mute flag")?)
+        .ok_or("Discord voice settings have no mute flag")?)
 }
 
-fn status() -> Result<(), Box<dyn Error>> {
+fn authenticated_session() -> Result<session::Session, Box<dyn Error>> {
     let config = config::load()?;
     let mut tokens = auth::load_tokens(&config.client_id)?;
     let mut session = session::Session::connect(&config.client_id)?;
@@ -147,10 +147,32 @@ fn status() -> Result<(), Box<dyn Error>> {
             Duration::from_secs(5),
         )?;
     }
+    Ok(session)
+}
+
+fn status() -> Result<(), Box<dyn Error>> {
+    let mut session = authenticated_session()?;
     let settings = session.command("GET_VOICE_SETTINGS", json!({}), Duration::from_secs(5))?;
     let muted = mute_state(&settings)?;
     println!("Microphone: {}", if muted { "muted" } else { "unmuted" });
     Ok(())
+}
+
+fn watch() -> Result<(), Box<dyn Error>> {
+    let mut session = authenticated_session()?;
+    session.subscribe_voice_settings()?;
+    let settings = session.command("GET_VOICE_SETTINGS", json!({}), Duration::from_secs(5))?;
+    let mut muted = mute_state(&settings)?;
+    println!("Microphone: {}", if muted { "muted" } else { "unmuted" });
+    println!("Watching Discord voice settings (Ctrl-C to stop).");
+    loop {
+        let settings = session.next_voice_settings_update()?;
+        let current = mute_state(&settings)?;
+        if current != muted {
+            muted = current;
+            println!("Microphone: {}", if muted { "muted" } else { "unmuted" });
+        }
+    }
 }
 
 fn run() -> Result<(), Box<dyn Error>> {
@@ -159,6 +181,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         Some("doctor") => doctor(&client_id(args)?),
         Some("setup") => setup(&client_id(args)?),
         Some("status") if args.next().is_none() => status(),
+        Some("watch") if args.next().is_none() => watch(),
         _ => Err(usage().into()),
     }
 }
