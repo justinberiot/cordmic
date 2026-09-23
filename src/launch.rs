@@ -80,6 +80,13 @@ pub fn install(hotkey: Option<&str>) -> Result<(), Box<dyn Error>> {
     let binary = env::current_exe()?.canonicalize()?;
     let dir = crate::control::private_directory(true)?;
     let path = plist_path()?;
+    // Resolve credentials in the interactive installer, before launchd starts
+    // the daemon. macOS can display a native Keychain approval dialog here.
+    if path.exists() {
+        return Err(format!("{} already exists; uninstall first", path.display()).into());
+    }
+    let config = crate::config::load()?;
+    let _tokens = crate::auth::load_tokens(&config.client_id)?;
     fs::create_dir_all(path.parent().ok_or("invalid LaunchAgents path")?)?;
     let text = plist(
         &binary.to_string_lossy(),
