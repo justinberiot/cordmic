@@ -5,7 +5,6 @@ use std::error::Error;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
-use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::Command;
 use std::thread;
@@ -114,10 +113,12 @@ pub fn install(hotkey: Option<&str>) -> Result<(), Box<dyn Error>> {
     }
     println!("Installed {LABEL} ({})", path.display());
     println!("Logs: {}", dir.join("daemon.log").display());
-    let socket = dir.join("control.sock");
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
-        if UnixStream::connect(&socket).is_ok() {
+        // A completed status request proves the daemon is serving clients.
+        // Connecting and immediately closing can itself upset macOS socket
+        // timeout setup on the accepted stream.
+        if crate::control::client(crate::control::Action::Status).is_ok() {
             println!("Daemon ready.");
             break;
         }

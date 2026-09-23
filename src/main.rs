@@ -12,11 +12,11 @@ mod session;
 use serde_json::json;
 use std::env;
 use std::error::Error;
-use std::io;
+use std::io::{self, Write};
 use std::time::Duration;
 
 fn usage() -> &'static str {
-    "Usage: cordmic doctor [--client-id ID]\n       cordmic setup [--client-id ID]\n       cordmic status\n       cordmic watch\n       cordmic daemon [--hotkey Ctrl+Alt+M]\n       cordmic launch install [--hotkey Ctrl+Alt+M]\n       cordmic launch uninstall\n       cordmic mute|unmute|toggle\nSet DISCORD_CLIENT_ID instead of --client-id if preferred."
+    "Usage: cordmic doctor [--client-id ID]\n       cordmic setup [--client-id ID]\n       cordmic status\n       cordmic watch [--json]\n       cordmic daemon [--hotkey Ctrl+Alt+M]\n       cordmic launch install [--hotkey Ctrl+Alt+M]\n       cordmic launch uninstall\n       cordmic mute|unmute|toggle\nSet DISCORD_CLIENT_ID instead of --client-id if preferred."
 }
 
 fn client_id(args: impl Iterator<Item = String>) -> Result<String, String> {
@@ -156,21 +156,15 @@ fn authenticated_session() -> Result<session::Session, Box<dyn Error>> {
     Ok(session)
 }
 
-fn watch() -> Result<(), Box<dyn Error>> {
-    let mut session = authenticated_session()?;
-    session.subscribe_voice_settings()?;
-    let settings = session.command("GET_VOICE_SETTINGS", json!({}), Duration::from_secs(5))?;
-    let mut muted = mute_state(&settings)?;
-    println!("Microphone: {}", if muted { "muted" } else { "unmuted" });
-    println!("Watching Discord voice settings (Ctrl-C to stop).");
-    loop {
-        let settings = session.next_voice_settings_update()?;
-        let current = mute_state(&settings)?;
-        if current != muted {
-            muted = current;
+fn watch(json_output: bool) -> Result<(), Box<dyn Error>> {
+    control::watch(|muted| {
+        if json_output {
+            println!("{}", json!({"muted": muted}));
+        } else {
             println!("Microphone: {}", if muted { "muted" } else { "unmuted" });
         }
-    }
+        let _ = io::stdout().flush();
+    })
 }
 
 fn print_control(action: control::Action) -> Result<(), Box<dyn Error>> {
@@ -223,7 +217,11 @@ fn run() -> Result<(), Box<dyn Error>> {
             Some("uninstall") if args.next().is_none() => launch::uninstall(),
             _ => Err(usage().into()),
         },
-        Some("watch") if args.next().is_none() => watch(),
+        Some("watch") => match args.next().as_deref() {
+            None => watch(false),
+            Some("--json") if args.next().is_none() => watch(true),
+            _ => Err(usage().into()),
+        },
         _ => Err(usage().into()),
     }
 }

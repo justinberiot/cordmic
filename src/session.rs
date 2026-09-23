@@ -1,7 +1,7 @@
 use crate::{ipc, rpc};
 use serde_json::{Value, json};
 use std::error::Error;
-use std::io::{self, Read};
+use std::io;
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
@@ -57,6 +57,35 @@ impl Session {
         }
     }
 
+    // Consume one queued dispatch without waiting for the next Discord change.
+    // Other events are ignored; errors and a closed socket terminate the daemon.
+    pub fn poll_voice_settings_update(&mut self) -> Result<bool, Box<dyn Error>> {
+        let mut byte = [0u8];
+        let count = unsafe {
+            libc::recv(
+                self.stream.as_raw_fd(),
+                byte.as_mut_ptr().cast(),
+                1,
+                libc::MSG_PEEK | libc::MSG_DONTWAIT,
+            )
+        };
+        if count == 0 {
+            return Err("Discord disconnected".into());
+        }
+        if count < 0 {
+            let err = io::Error::last_os_error();
+            if err.kind() == io::ErrorKind::WouldBlock {
+                return Ok(false);
+            }
+            return Err(err.into());
+        }
+        let response = rpc::read_message(&mut self.stream)?;
+        if response.opcode != rpc::FRAME || response.body["evt"] == "ERROR" {
+            return Err("Discord closed or rejected voice settings subscription".into());
+        }
+        Ok(response.body["cmd"] == "DISPATCH" && response.body["evt"] == "VOICE_SETTINGS_UPDATE")
+    }
+
     pub fn command(
         &mut self,
         cmd: &str,
@@ -74,34 +103,6 @@ impl Session {
             Duration::from_secs(5),
         )?;
         Ok(())
-    }
-
-    // Keep the socket's read timeout; on macOS clearing it can fail for Unix
-    // sockets. Retry idle reads without discarding partially received frames.
-    pub fn next_voice_settings_update(&mut self) -> Result<Value, Box<dyn Error>> {
-        loop {
-            let response = rpc::read_message(IdleReader(&mut self.stream)).map_err(|err| {
-                if err.kind() == std::io::ErrorKind::UnexpectedEof {
-                    "Discord disconnected while watching voice settings".to_string()
-                } else {
-                    format!("could not read voice settings update: {err}")
-                }
-            })?;
-            if response.opcode != rpc::FRAME {
-                return Err("Discord closed RPC connection while watching voice settings".into());
-            }
-            if response.body["cmd"] == "DISPATCH" && response.body["evt"] == "VOICE_SETTINGS_UPDATE"
-            {
-                return response
-                    .body
-                    .get("data")
-                    .cloned()
-                    .ok_or_else(|| "VOICE_SETTINGS_UPDATE has no data".into());
-            }
-            if response.body["evt"] == "ERROR" {
-                return Err("Discord RPC error while watching voice settings".into());
-            }
-        }
     }
 
     fn request(
@@ -144,26 +145,6 @@ impl Session {
     }
 }
 
-struct IdleReader<'a>(&'a mut UnixStream);
-
-impl Read for IdleReader<'_> {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        loop {
-            match self.0.read(buf) {
-                Err(err)
-                    if matches!(
-                        err.kind(),
-                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-                    ) =>
-                {
-                    continue;
-                }
-                result => return result,
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -185,6 +166,26 @@ mod tests {
         );
         drop(server);
         assert!(!session.is_connected().unwrap());
+    }
+
+    #[test]
+    fn poll_voice_dispatch() {
+        let (client, mut server) = UnixStream::pair().unwrap();
+        let mut session = Session {
+            stream: client,
+            next_nonce: 0,
+        };
+        assert!(!session.poll_voice_settings_update().unwrap());
+        rpc::write_message(
+            &mut server,
+            rpc::FRAME,
+            &json!({"cmd":"DISPATCH","evt":"VOICE_SETTINGS_UPDATE","data":{"mute":true}}),
+        )
+        .unwrap();
+        assert!(session.poll_voice_settings_update().unwrap());
+        assert!(!session.poll_voice_settings_update().unwrap());
+        drop(server);
+        assert!(session.poll_voice_settings_update().is_err());
     }
 
     #[test]
@@ -222,10 +223,12 @@ mod tests {
         session.subscribe_voice_settings().unwrap();
         session
             .stream
-            .set_read_timeout(Some(Duration::from_millis(1)))
+            .set_read_timeout(Some(Duration::from_secs(1)))
             .unwrap();
-        assert_eq!(session.next_voice_settings_update().unwrap()["mute"], true);
         handle.join().unwrap();
+        // A non-voice dispatch arrives before the mute update.
+        assert!(!session.poll_voice_settings_update().unwrap());
+        assert!(session.poll_voice_settings_update().unwrap());
     }
 
     #[test]
