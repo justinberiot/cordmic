@@ -2,6 +2,7 @@ use crate::{ipc, rpc};
 use serde_json::{Value, json};
 use std::error::Error;
 use std::io::{self, Read};
+use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
@@ -29,6 +30,31 @@ impl Session {
             return Err("Discord RPC handshake failed (try `cordmic doctor`)".into());
         }
         Ok(session)
+    }
+
+    // MSG_PEEK leaves RPC frames untouched while detecting a closed idle socket.
+    pub fn is_connected(&self) -> io::Result<bool> {
+        let mut byte = [0u8];
+        let count = unsafe {
+            libc::recv(
+                self.stream.as_raw_fd(),
+                byte.as_mut_ptr().cast(),
+                byte.len(),
+                libc::MSG_PEEK | libc::MSG_DONTWAIT,
+            )
+        };
+        if count > 0 {
+            return Ok(true);
+        }
+        if count == 0 {
+            return Ok(false);
+        }
+        let err = io::Error::last_os_error();
+        if err.kind() == io::ErrorKind::WouldBlock {
+            Ok(true)
+        } else {
+            Err(err)
+        }
     }
 
     pub fn command(
@@ -142,6 +168,24 @@ impl Read for IdleReader<'_> {
 mod tests {
     use super::*;
     use std::thread;
+
+    #[test]
+    fn idle_connection_detection_does_not_consume_frames() {
+        let (client, mut server) = UnixStream::pair().unwrap();
+        let session = Session {
+            stream: client,
+            next_nonce: 0,
+        };
+        assert!(session.is_connected().unwrap());
+        rpc::write_message(&mut server, rpc::FRAME, &json!({"evt":"READY"})).unwrap();
+        assert!(session.is_connected().unwrap());
+        assert_eq!(
+            rpc::read_message(&mut &session.stream).unwrap().body["evt"],
+            "READY"
+        );
+        drop(server);
+        assert!(!session.is_connected().unwrap());
+    }
 
     #[test]
     fn subscribe_and_watch_voice_settings() {

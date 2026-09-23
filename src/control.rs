@@ -25,7 +25,7 @@ fn directory() -> Result<PathBuf, Box<dyn Error>> {
     Ok(PathBuf::from(home).join("Library/Application Support/cordmic/run"))
 }
 
-fn private_directory(create: bool) -> Result<PathBuf, Box<dyn Error>> {
+pub(crate) fn private_directory(create: bool) -> Result<PathBuf, Box<dyn Error>> {
     let dir = directory()?;
     if create && !dir.exists() {
         fs::create_dir_all(&dir)?;
@@ -146,28 +146,32 @@ pub fn daemon(mut session: Session, hotkey: Option<&str>) -> Result<(), Box<dyn 
     println!("Daemon listening at {} (Ctrl-C to stop).", path.display());
     if let Some(spec) = hotkey {
         println!("Toggle hotkey: {spec}");
-        listener.set_nonblocking(true)?;
+    }
+    listener.set_nonblocking(true)?;
+    loop {
+        if !session.is_connected()? {
+            return Err("Discord disconnected; daemon exiting".into());
+        }
         #[cfg(target_os = "macos")]
-        loop {
-            let shortcut = shortcut.as_ref().expect("hotkey registered");
+        if let Some(ref shortcut) = shortcut {
             shortcut.pump()?;
             if shortcut.pressed() {
                 let muted = execute(&mut session, Action::Toggle)?;
                 println!("Microphone: {}", if muted { "muted" } else { "unmuted" });
             }
-            loop {
-                match listener.accept() {
-                    Ok((stream, _)) => handle_client(&mut session, stream)?,
-                    Err(err) if err.kind() == io::ErrorKind::WouldBlock => break,
-                    Err(err) => return Err(err.into()),
-                }
+        } else {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        #[cfg(not(target_os = "macos"))]
+        std::thread::sleep(Duration::from_millis(50));
+        loop {
+            match listener.accept() {
+                Ok((stream, _)) => handle_client(&mut session, stream)?,
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => break,
+                Err(err) => return Err(err.into()),
             }
         }
     }
-    for connection in listener.incoming() {
-        handle_client(&mut session, connection?)?;
-    }
-    Ok(())
 }
 
 fn handle_client(session: &mut Session, mut stream: UnixStream) -> Result<(), Box<dyn Error>> {

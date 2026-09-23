@@ -4,6 +4,8 @@ mod control;
 #[cfg(target_os = "macos")]
 mod hotkey;
 mod ipc;
+#[cfg(target_os = "macos")]
+mod launch;
 mod rpc;
 mod session;
 
@@ -14,7 +16,7 @@ use std::io;
 use std::time::Duration;
 
 fn usage() -> &'static str {
-    "Usage: cordmic doctor [--client-id ID]\n       cordmic setup [--client-id ID]\n       cordmic status\n       cordmic watch\n       cordmic daemon [--hotkey Ctrl+Alt+M]\n       cordmic mute|unmute|toggle\nSet DISCORD_CLIENT_ID instead of --client-id if preferred."
+    "Usage: cordmic doctor [--client-id ID]\n       cordmic setup [--client-id ID]\n       cordmic status\n       cordmic watch\n       cordmic daemon [--hotkey Ctrl+Alt+M]\n       cordmic launch install [--hotkey Ctrl+Alt+M]\n       cordmic launch uninstall\n       cordmic mute|unmute|toggle\nSet DISCORD_CLIENT_ID instead of --client-id if preferred."
 }
 
 fn client_id(args: impl Iterator<Item = String>) -> Result<String, String> {
@@ -130,8 +132,9 @@ fn mute_state(settings: &serde_json::Value) -> Result<bool, Box<dyn Error>> {
 
 fn authenticated_session() -> Result<session::Session, Box<dyn Error>> {
     let config = config::load()?;
-    let mut tokens = auth::load_tokens(&config.client_id)?;
+    // When launchd starts before Discord, avoid touching Keychain on each retry.
     let mut session = session::Session::connect(&config.client_id)?;
+    let mut tokens = auth::load_tokens(&config.client_id)?;
     let authentication = session.command(
         "AUTHENTICATE",
         json!({"access_token": tokens.access_token}),
@@ -201,6 +204,25 @@ fn run() -> Result<(), Box<dyn Error>> {
             }
             control::daemon(authenticated_session()?, hotkey.as_deref())
         }
+        #[cfg(target_os = "macos")]
+        Some("launch") => match args.next().as_deref() {
+            Some("install") => {
+                let hotkey = match args.next().as_deref() {
+                    None => None,
+                    Some("--hotkey") => Some(args.next().ok_or("--hotkey requires a shortcut")?),
+                    _ => return Err(usage().into()),
+                };
+                if args.next().is_some() {
+                    return Err(usage().into());
+                }
+                if let Some(ref spec) = hotkey {
+                    hotkey::parse(spec)?;
+                }
+                launch::install(hotkey.as_deref())
+            }
+            Some("uninstall") if args.next().is_none() => launch::uninstall(),
+            _ => Err(usage().into()),
+        },
         Some("watch") if args.next().is_none() => watch(),
         _ => Err(usage().into()),
     }
