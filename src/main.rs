@@ -1,6 +1,8 @@
 mod auth;
 mod config;
 mod control;
+#[cfg(target_os = "macos")]
+mod hotkey;
 mod ipc;
 mod rpc;
 mod session;
@@ -12,7 +14,7 @@ use std::io;
 use std::time::Duration;
 
 fn usage() -> &'static str {
-    "Usage: cordmic doctor [--client-id ID]\n       cordmic setup [--client-id ID]\n       cordmic status\n       cordmic watch\n       cordmic daemon\n       cordmic mute|unmute|toggle\nSet DISCORD_CLIENT_ID instead of --client-id if preferred."
+    "Usage: cordmic doctor [--client-id ID]\n       cordmic setup [--client-id ID]\n       cordmic status\n       cordmic watch\n       cordmic daemon [--hotkey Ctrl+Alt+M]\n       cordmic mute|unmute|toggle\nSet DISCORD_CLIENT_ID instead of --client-id if preferred."
 }
 
 fn client_id(args: impl Iterator<Item = String>) -> Result<String, String> {
@@ -183,7 +185,22 @@ fn run() -> Result<(), Box<dyn Error>> {
         Some("mute") if args.next().is_none() => print_control(control::Action::Mute),
         Some("unmute") if args.next().is_none() => print_control(control::Action::Unmute),
         Some("toggle") if args.next().is_none() => print_control(control::Action::Toggle),
-        Some("daemon") if args.next().is_none() => control::daemon(authenticated_session()?),
+        Some("daemon") => {
+            let hotkey = match args.next().as_deref() {
+                None => None,
+                Some("--hotkey") => Some(args.next().ok_or("--hotkey requires a shortcut")?),
+                _ => return Err(usage().into()),
+            };
+            if args.next().is_some() {
+                return Err(usage().into());
+            }
+            // Validate before connecting or prompting for Keychain access.
+            #[cfg(target_os = "macos")]
+            if let Some(ref spec) = hotkey {
+                hotkey::parse(spec)?;
+            }
+            control::daemon(authenticated_session()?, hotkey.as_deref())
+        }
         Some("watch") if args.next().is_none() => watch(),
         _ => Err(usage().into()),
     }

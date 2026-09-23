@@ -110,7 +110,13 @@ impl Drop for SocketGuard {
     }
 }
 
-pub fn daemon(mut session: Session) -> Result<(), Box<dyn Error>> {
+pub fn daemon(mut session: Session, hotkey: Option<&str>) -> Result<(), Box<dyn Error>> {
+    #[cfg(target_os = "macos")]
+    let shortcut = hotkey.map(crate::hotkey::Shortcut::register).transpose()?;
+    #[cfg(not(target_os = "macos"))]
+    if hotkey.is_some() {
+        return Err("global hotkeys are supported only on macOS".into());
+    }
     let path = socket_path(true)?;
     let lock = OpenOptions::new()
         .read(true)
@@ -138,47 +144,71 @@ pub fn daemon(mut session: Session) -> Result<(), Box<dyn Error>> {
     let _guard = SocketGuard(path.clone());
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
     println!("Daemon listening at {} (Ctrl-C to stop).", path.display());
+    if let Some(spec) = hotkey {
+        println!("Toggle hotkey: {spec}");
+        listener.set_nonblocking(true)?;
+        #[cfg(target_os = "macos")]
+        loop {
+            let shortcut = shortcut.as_ref().expect("hotkey registered");
+            shortcut.pump()?;
+            if shortcut.pressed() {
+                let muted = execute(&mut session, Action::Toggle)?;
+                println!("Microphone: {}", if muted { "muted" } else { "unmuted" });
+            }
+            loop {
+                match listener.accept() {
+                    Ok((stream, _)) => handle_client(&mut session, stream)?,
+                    Err(err) if err.kind() == io::ErrorKind::WouldBlock => break,
+                    Err(err) => return Err(err.into()),
+                }
+            }
+        }
+    }
     for connection in listener.incoming() {
-        let mut stream = connection?;
-        stream.set_read_timeout(Some(Duration::from_secs(5)))?;
-        stream.set_write_timeout(Some(Duration::from_secs(5)))?;
-        let action: Action = match read_line(&mut stream)
-            .and_then(|line| serde_json::from_slice(&line).map_err(io::Error::other))
-        {
-            Ok(action) => action,
-            Err(err) => {
-                let _ = send(
-                    &mut stream,
-                    &Reply {
-                        muted: None,
-                        error: Some(format!("invalid request: {err}")),
-                    },
-                );
-                continue;
-            }
-        };
-        // Discord errors terminate the daemon rather than serving an outdated state.
-        let result = execute(&mut session, action);
-        match result {
-            Ok(muted) => {
-                let _ = send(
-                    &mut stream,
-                    &Reply {
-                        muted: Some(muted),
-                        error: None,
-                    },
-                );
-            }
-            Err(err) => {
-                let _ = send(
-                    &mut stream,
-                    &Reply {
-                        muted: None,
-                        error: Some(err.to_string()),
-                    },
-                );
-                return Err(err);
-            }
+        handle_client(&mut session, connection?)?;
+    }
+    Ok(())
+}
+
+fn handle_client(session: &mut Session, mut stream: UnixStream) -> Result<(), Box<dyn Error>> {
+    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(5)))?;
+    let action: Action = match read_line(&mut stream)
+        .and_then(|line| serde_json::from_slice(&line).map_err(io::Error::other))
+    {
+        Ok(action) => action,
+        Err(err) => {
+            let _ = send(
+                &mut stream,
+                &Reply {
+                    muted: None,
+                    error: Some(format!("invalid request: {err}")),
+                },
+            );
+            return Ok(());
+        }
+    };
+    // Discord errors terminate the daemon rather than serving an outdated state.
+    let result = execute(session, action);
+    match result {
+        Ok(muted) => {
+            let _ = send(
+                &mut stream,
+                &Reply {
+                    muted: Some(muted),
+                    error: None,
+                },
+            );
+        }
+        Err(err) => {
+            let _ = send(
+                &mut stream,
+                &Reply {
+                    muted: None,
+                    error: Some(err.to_string()),
+                },
+            );
+            return Err(err);
         }
     }
     Ok(())
