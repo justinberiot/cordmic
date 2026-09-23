@@ -46,9 +46,15 @@ ADAPTER="$HOME/Workspaces/justinberiot/cordmic/scripts/sketchybar-cordmic.sh"  #
 sketchybar --add item cordmic right \
   --set cordmic icon='○' label='Discord disconnected' \
   click_script="'$ADAPTER' click '$CORDMIC'"
-"$ADAPTER" watch cordmic "$CORDMIC" &
+# Refresh once on config reload (a previous watcher may still be running).
+case "$("$CORDMIC" status 2>/dev/null)" in
+  'Microphone: muted') sketchybar --set cordmic icon='●' label='Muted' ;;
+  'Microphone: unmuted') sketchybar --set cordmic icon='○' label='Unmuted' ;;
+esac
+/usr/bin/lockf -k -t 0 "$HOME/Library/Application Support/cordmic/run/sketchybar.lock" \
+  "$ADAPTER" watch cordmic "$CORDMIC" >/dev/null 2>&1 &
 ```
 
-Run **one** adapter watcher at a time: on config reload, stop the old watcher before starting another. The adapter shows disconnected while the daemon is unavailable, reconnects every two seconds, and uses `cordmic toggle` for clicks. It needs the `sketchybar` CLI on your PATH. No SketchyBar dependency is required to build or run cordmic.
+`lockf` keeps one adapter watcher across config reloads; it does not poll Discord. The adapter shows disconnected while the daemon is unavailable, reconnects every two seconds, and uses `cordmic toggle` for clicks. It needs the `sketchybar` CLI on your PATH. No SketchyBar dependency is required to build or run cordmic.
 
 Run tests with `cargo test`.

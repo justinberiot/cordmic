@@ -19,13 +19,13 @@ case "${1:-}" in
     binary=$3
     case "$binary" in /*) ;; *) usage ;; esac
     while :; do
-      sketchybar --set "$item" icon='○' label='Discord disconnected'
+      sketchybar --set "$item" icon='○' icon.color=0xff6c7086 label='Discord disconnected' label.color=0xff6c7086
       # watch emits an initial state followed by changes; EOF means the daemon
       # went away. Retry after launchd brings it back.
       "$binary" watch --json 2>/dev/null | while IFS= read -r event; do
         case "$event" in
-          '{"muted":true}') sketchybar --set "$item" icon='●' label='Muted' ;;
-          '{"muted":false}') sketchybar --set "$item" icon='○' label='Unmuted' ;;
+          '{"muted":true}') sketchybar --set "$item" icon='●' icon.color=0xfff38ba8 label='Muted' label.color=0xffcdd6f4 ;;
+          '{"muted":false}') sketchybar --set "$item" icon='○' icon.color=0xffa6e3a1 label='Unmuted' label.color=0xffcdd6f4 ;;
         esac
       done
       sleep 2
