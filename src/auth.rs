@@ -83,7 +83,7 @@ pub fn exchange_code(config: &Config, secret: &str, code: &str) -> Result<Tokens
         &[
             ("grant_type", "authorization_code"),
             ("code", code),
-            ("redirect_uri", &config.redirect_uri),
+            ("redirect_uri", crate::config::REDIRECT_URI),
         ],
     )
 }

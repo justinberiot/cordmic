@@ -7,24 +7,33 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 
 pub const REDIRECT_URI: &str = "http://127.0.0.1/callback";
+pub const DEFAULT_SHORTCUT: &str = "Ctrl+Alt+M";
 
 #[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Config {
     pub client_id: String,
-    pub redirect_uri: String,
+    pub shortcut: Option<String>,
 }
 
 fn path() -> Result<PathBuf, Box<dyn Error>> {
+    if let Some(dir) = env::var_os("XDG_CONFIG_HOME").filter(|value| !value.is_empty()) {
+        return Ok(PathBuf::from(dir).join("cordmic/config.toml"));
+    }
     let home = env::var_os("HOME").ok_or("HOME is not set")?;
-    Ok(PathBuf::from(home).join("Library/Application Support/cordmic/config.json"))
+    Ok(PathBuf::from(home).join(".config/cordmic/config.toml"))
 }
 
 pub fn load() -> Result<Config, Box<dyn Error>> {
-    let config: Config = serde_json::from_slice(
-        &fs::read(path()?)
+    let config: Config = toml::from_str(
+        &fs::read_to_string(path()?)
             .map_err(|err| format!("could not read config (run `cordmic setup` first): {err}"))?,
     )?;
     validate_id(&config.client_id)?;
+    #[cfg(target_os = "macos")]
+    if let Some(ref shortcut) = config.shortcut {
+        crate::hotkey::parse(shortcut)?;
+    }
     Ok(config)
 }
 
@@ -39,7 +48,7 @@ pub fn save(config: &Config) -> Result<(), Box<dyn Error>> {
             .create_new(true)
             .mode(0o600)
             .open(&tmp)?;
-        file.write_all(&serde_json::to_vec_pretty(config)?)?;
+        file.write_all(toml::to_string_pretty(config)?.as_bytes())?;
         file.sync_all()?;
         fs::rename(&tmp, &path)?;
         Ok(())

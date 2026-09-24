@@ -28,14 +28,7 @@ fn xml(value: &str) -> String {
         .replace('\'', "&apos;")
 }
 
-fn plist(binary: &str, log: &str, hotkey: Option<&str>) -> String {
-    let args = match hotkey {
-        Some(spec) => format!(
-            "<string>--hotkey</string>\n    <string>{}</string>",
-            xml(spec)
-        ),
-        None => String::new(),
-    };
+fn plist(binary: &str, log: &str) -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -43,7 +36,7 @@ fn plist(binary: &str, log: &str, hotkey: Option<&str>) -> String {
 <dict>
     <key>Label</key><string>{LABEL}</string>
     <key>ProgramArguments</key>
-    <array><string>{}</string><string>daemon</string>{args}</array>
+    <array><string>{}</string><string>daemon</string></array>
     <key>RunAtLoad</key><true/>
     <key>KeepAlive</key><true/>
     <key>ThrottleInterval</key><integer>15</integer>
@@ -75,7 +68,7 @@ fn launchctl(args: &[&str]) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-pub fn install(hotkey: Option<&str>) -> Result<(), Box<dyn Error>> {
+pub fn install() -> Result<(), Box<dyn Error>> {
     let binary = env::current_exe()?.canonicalize()?;
     let dir = crate::control::private_directory(true)?;
     let path = plist_path()?;
@@ -90,7 +83,6 @@ pub fn install(hotkey: Option<&str>) -> Result<(), Box<dyn Error>> {
     let text = plist(
         &binary.to_string_lossy(),
         &dir.join("daemon.log").to_string_lossy(),
-        hotkey,
     );
     // Refuse to overwrite an existing agent; remove it explicitly first.
     let mut file = OpenOptions::new()
@@ -151,10 +143,9 @@ mod tests {
     use super::*;
     #[test]
     fn plist_escapes_arguments() {
-        let text = plist("/tmp/a&b", "/tmp/<log>", Some("Cmd+Alt+'M'"));
+        let text = plist("/tmp/a&b", "/tmp/<log>");
         assert!(text.contains("/tmp/a&amp;b"));
         assert!(text.contains("/tmp/&lt;log&gt;"));
-        assert!(text.contains("Cmd+Alt+&apos;M&apos;"));
         assert!(text.contains("<key>KeepAlive</key><true/>"));
     }
 }

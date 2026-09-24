@@ -16,7 +16,7 @@ use std::io::{self, Write};
 use std::time::Duration;
 
 fn usage() -> &'static str {
-    "Usage: cordmic doctor [--client-id ID]\n       cordmic setup [--client-id ID]\n       cordmic status\n       cordmic watch [--json]\n       cordmic daemon [--hotkey Ctrl+Alt+M]\n       cordmic launch install [--hotkey Ctrl+Alt+M]\n       cordmic launch uninstall\n       cordmic mute|unmute|toggle\nSet DISCORD_CLIENT_ID instead of --client-id if preferred."
+    "Usage: cordmic doctor [--client-id ID]\n       cordmic setup [--client-id ID]\n       cordmic status\n       cordmic watch [--json]\n       cordmic daemon\n       cordmic launch install\n       cordmic launch uninstall\n       cordmic mute|unmute|toggle\nSet DISCORD_CLIENT_ID instead of --client-id if preferred."
 }
 
 fn client_id(args: impl Iterator<Item = String>) -> Result<String, String> {
@@ -87,9 +87,13 @@ fn doctor(id: &str) -> Result<(), Box<dyn Error>> {
 }
 
 fn setup(id: &str) -> Result<(), Box<dyn Error>> {
+    let shortcut = match config::load() {
+        Ok(existing) if existing.client_id == id => existing.shortcut,
+        _ => Some(config::DEFAULT_SHORTCUT.into()),
+    };
     let config = config::Config {
         client_id: id.to_owned(),
-        redirect_uri: config::REDIRECT_URI.into(),
+        shortcut,
     };
     println!("Enter the Client Secret for this application (input hidden):");
     let secret = rpassword::read_password()?;
@@ -118,7 +122,7 @@ fn setup(id: &str) -> Result<(), Box<dyn Error>> {
     auth::store_tokens(id, &tokens)?;
     config::save(&config)?;
     println!(
-        "Setup complete. Client ID and redirect URI saved in config; secret and tokens saved in Keychain."
+        "Setup complete. Client ID and shortcut saved in config; secret and tokens saved in Keychain."
     );
     println!("Microphone: {}", if muted { "muted" } else { "unmuted" });
     Ok(())
@@ -130,8 +134,7 @@ fn mute_state(settings: &serde_json::Value) -> Result<bool, Box<dyn Error>> {
         .ok_or("Discord voice settings have no mute flag")?)
 }
 
-fn authenticated_session() -> Result<session::Session, Box<dyn Error>> {
-    let config = config::load()?;
+fn authenticated_session(config: &config::Config) -> Result<session::Session, Box<dyn Error>> {
     // When launchd starts before Discord, avoid touching Keychain on each retry.
     let mut session = session::Session::connect(&config.client_id)?;
     let mut tokens = auth::load_tokens(&config.client_id)?;
@@ -182,38 +185,18 @@ fn run() -> Result<(), Box<dyn Error>> {
         Some("mute") if args.next().is_none() => print_control(control::Action::Mute),
         Some("unmute") if args.next().is_none() => print_control(control::Action::Unmute),
         Some("toggle") if args.next().is_none() => print_control(control::Action::Toggle),
-        Some("daemon") => {
-            let hotkey = match args.next().as_deref() {
-                None => None,
-                Some("--hotkey") => Some(args.next().ok_or("--hotkey requires a shortcut")?),
-                _ => return Err(usage().into()),
-            };
-            if args.next().is_some() {
-                return Err(usage().into());
+        Some("daemon") if args.next().is_none() => {
+            let config = config::load()?;
+            #[cfg(not(target_os = "macos"))]
+            if config.shortcut.is_some() {
+                return Err("global shortcuts are supported only on macOS".into());
             }
-            // Validate before connecting or prompting for Keychain access.
-            #[cfg(target_os = "macos")]
-            if let Some(ref spec) = hotkey {
-                hotkey::parse(spec)?;
-            }
-            control::daemon(authenticated_session()?, hotkey.as_deref())
+            let session = authenticated_session(&config)?;
+            control::daemon(session, config.shortcut.as_deref())
         }
         #[cfg(target_os = "macos")]
         Some("launch") => match args.next().as_deref() {
-            Some("install") => {
-                let hotkey = match args.next().as_deref() {
-                    None => None,
-                    Some("--hotkey") => Some(args.next().ok_or("--hotkey requires a shortcut")?),
-                    _ => return Err(usage().into()),
-                };
-                if args.next().is_some() {
-                    return Err(usage().into());
-                }
-                if let Some(ref spec) = hotkey {
-                    hotkey::parse(spec)?;
-                }
-                launch::install(hotkey.as_deref())
-            }
+            Some("install") if args.next().is_none() => launch::install(),
             Some("uninstall") if args.next().is_none() => launch::uninstall(),
             _ => Err(usage().into()),
         },
