@@ -1,14 +1,6 @@
-mod auth;
-mod config;
-mod control;
 #[cfg(target_os = "macos")]
-mod hotkey;
-mod ipc;
-#[cfg(target_os = "macos")]
-mod launch;
-mod rpc;
-mod session;
-
+use cordmic::launch;
+use cordmic::{auth, config, control, ipc, rpc, session};
 use serde_json::json;
 use std::env;
 use std::error::Error;

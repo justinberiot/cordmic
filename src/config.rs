@@ -16,7 +16,7 @@ pub struct Config {
     pub shortcut: Option<String>,
 }
 
-fn path() -> Result<PathBuf, Box<dyn Error>> {
+pub fn path() -> Result<PathBuf, Box<dyn Error>> {
     if let Some(dir) = env::var_os("XDG_CONFIG_HOME").filter(|value| !value.is_empty()) {
         return Ok(PathBuf::from(dir).join("cordmic/config.toml"));
     }
