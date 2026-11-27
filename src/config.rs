@@ -59,6 +59,13 @@ pub fn save(config: &Config) -> Result<(), Box<dyn Error>> {
     result
 }
 
+/// Save a new shortcut (None: no shortcut) in the existing config.
+pub fn set_shortcut(shortcut: Option<String>) -> Result<(), Box<dyn Error>> {
+    let mut config = load()?;
+    config.shortcut = shortcut;
+    save(&config)
+}
+
 pub fn validate_id(id: &str) -> Result<(), Box<dyn Error>> {
     if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_digit()) {
         return Err("Client ID must be a numeric Discord application ID".into());

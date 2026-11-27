@@ -22,10 +22,12 @@ rustix = { version = "1.1", features = ["net", "process", "stdio", "std"] }
 keyring = { version = "3.6", default-features = false, features = ["apple-native"] }
 # Carbon global shortcut registration; still fires during Secure Input.
 global-hotkey = "0.8"
-# Menu-bar app and setup window (AppKit).
+# Menu-bar app and Settings window (AppKit).
 objc2 = "0.6"
+# The Objective-C block for Settings' key monitor while recording a shortcut.
+block2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSDate", "NSGeometry", "NSNotification", "NSObject", "NSString", "NSTimer"] }
-objc2-app-kit = { version = "0.3", features = ["NSAlert", "NSApplication", "NSButton", "NSColor", "NSControl", "NSFont", "NSGraphics", "NSImage", "NSMenu", "NSMenuItem", "NSPasteboard", "NSResponder", "NSSecureTextField", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSText", "NSTextField", "NSView", "NSWindow"] }
+objc2-app-kit = { version = "0.3", features = ["block2", "NSAlert", "NSApplication", "NSButton", "NSCell", "NSColor", "NSControl", "NSEvent", "NSFont", "NSGraphics", "NSImage", "NSMenu", "NSMenuItem", "NSPasteboard", "NSResponder", "NSSecureTextField", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSText", "NSTextField", "NSView", "NSWindow"] }
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

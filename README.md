@@ -38,16 +38,16 @@ It builds both release binaries, creates an ad-hoc signed `Cordmic.app`, and cop
 
 ## Set up
 
-Open Cordmic from `~/Applications`; the install script opens it for you the first time. Until Cordmic is set up, it shows a setup window:
+Open Cordmic from `~/Applications`; the install script opens it for you the first time. Until Cordmic is set up, it opens its Settings window:
 
 1. **Open Developer Portal** and create an application.
 2. Under **OAuth2 › Redirects**, add `http://127.0.0.1/callback` (**Copy Redirect URL** puts it on the clipboard) and save.
-3. Paste the **Application ID** and **Client Secret** into the window and click **Connect**.
+3. Paste the **Application ID** and **Client Secret** into the window and click **Authorize**.
 4. Approve Cordmic in the Discord window.
 
 Cordmic then connects, starts at each login, and confirms with "Cordmic is ready". macOS may ask whether Cordmic can access its Keychain items; choose **Always Allow**.
 
-To authorize again or switch to a different Discord application, choose **Set Up Cordmic…** from the menu. The window never shows the saved Client Secret; leave the field empty to keep it.
+To authorize again or switch to a different Discord application, open **Settings…** (⌘,) from the menu and click **Authorize**. Settings never shows the saved Client Secret; leave the field empty to keep it.
 
 Setup stores:
 
@@ -59,16 +59,23 @@ Setup stores:
 
 `$XDG_CONFIG_HOME/cordmic/config.toml` is used instead when `XDG_CONFIG_HOME` is set. The config file holds no secrets, so it can live in your dotfiles.
 
-### Change the shortcut
+## Settings
 
-The default shortcut is `Ctrl+Alt+M`:
+Open **Settings…** (⌘,) from the menu, or open Cordmic.app again while it runs. Changes apply at once; there is no Save button.
+
+- **Discord**: the Application ID and Client Secret, the connection state, and **Authorize**.
+- **Shortcut**: the default is ⌃⌥M. Click the shortcut, then press the new keys. Shortcuts end in a letter, digit, or F1–F12 and include ⌘, ⌃ or ⌥; ⇧ is optional. Esc cancels, and ⌫ removes the shortcut. A shortcut another app already uses is refused, and the old one stays.
+- **Start Cordmic at login**: on after setup. Turned off, Quit stays quit until you open Cordmic again.
+- **Config file**: **Show in Finder** reveals `config.toml`.
+
+`config.toml` holds the Application ID and the shortcut, so you can also keep it in your dotfiles:
 
 ```toml
 client_id = "YOUR_NUMERIC_APPLICATION_ID"
 shortcut = "Ctrl+Alt+M"
 ```
 
-Supported shortcuts end in a letter, digit, or F1–F12 and include Ctrl, Alt/Option, or Cmd; Shift is optional, for example `shortcut = "Cmd+Shift+F12"`. Remove the line to disable the shortcut. Quit and reopen Cordmic after editing the file. The menu shows the active shortcut, or that it is unavailable.
+Quit and reopen Cordmic after editing the file by hand.
 
 ## Using Cordmic
 
@@ -82,8 +89,7 @@ Open the menu to:
 
 - see the current Discord microphone state and the shortcut;
 - mute or unmute;
-- set up Cordmic again (**Set Up Cordmic…**);
-- open `config.toml`;
+- open **Settings…** (⌘,);
 - quit Cordmic.
 
 **Quit Cordmic** stops everything, including the shortcut and the `cordmic` command. Open Cordmic.app to start it again; it also starts at the next login. If Cordmic crashes, it restarts by itself.
@@ -164,7 +170,7 @@ Verify that:
 
 ### Authentication stops working
 
-Choose **Set Up Cordmic…** from the menu. Setup authorizes Cordmic again and reconnects.
+Open **Settings…** and click **Authorize**. Cordmic authorizes again and reconnects.
 
 ### Cordmic does not start at login
 
@@ -176,7 +182,7 @@ cordmic launch install
 
 ### The shortcut does not register
 
-Another application may own it. Choose a different combination in `~/.config/cordmic/config.toml`, then quit and reopen Cordmic.
+Another application may own it; the menu then says the shortcut is unavailable. Record a different one in **Settings…**.
 
 Ordinary Cordmic shortcuts use the macOS hotkey API and should not require Accessibility or Input Monitoring permission.
 
@@ -184,7 +190,7 @@ Ordinary Cordmic shortcuts use the macOS hotkey API and should not require Acces
 
 ### Run without installing
 
-Quit the installed Cordmic first: only one copy runs at a time, and a second one quits at once. Then start the app; it shows the setup window until Cordmic is set up, and development builds do not install a login item:
+Quit the installed Cordmic first: only one copy runs at a time, and a second one quits at once. Then start the app; it opens Settings until Cordmic is set up, and development builds cannot start at login:
 
 ```sh
 cargo run --bin cordmic-menubar
@@ -234,7 +240,7 @@ scripts/check   # formatting, Clippy with warnings as errors, and every test
 
 Cordmic is one process, `cordmic-menubar`, the executable of `Cordmic.app`:
 
-- the main thread runs the status item, the setup window, and the global shortcut;
+- the main thread runs the status item, Settings, and the global shortcut;
 - the `discord` thread owns one authenticated Discord local RPC session, subscribed to `VOICE_SETTINGS_UPDATE`, and serves the `cordmic` command through a user-only Unix socket:
 
   ```text

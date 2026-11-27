@@ -10,4 +10,5 @@ pub mod rpc;
 pub mod session;
 #[cfg(target_os = "macos")]
 pub mod setup;
+pub mod shortcut;
 pub mod upgrade;

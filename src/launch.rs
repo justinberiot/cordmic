@@ -200,6 +200,23 @@ pub fn install() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// Whether Cordmic starts at login.
+pub fn starts_at_login() -> bool {
+    plist_path(APP_LABEL).is_ok_and(|path| path.exists())
+}
+
+/// Stop starting Cordmic at login, from the running app. Removes the agent's
+/// file but leaves it loaded: unloading would stop this process. It is gone
+/// from the next login; `install` brings it back.
+pub fn stop_starting_at_login() -> Result<(), Box<dyn Error>> {
+    let path = plist_path(APP_LABEL)?;
+    if path.exists() {
+        check_label(&path, APP_LABEL)?;
+        fs::remove_file(&path)?;
+    }
+    Ok(())
+}
+
 /// Remove Cordmic 0.1's separate daemon agent. Returns whether it existed.
 pub fn remove_legacy_daemon() -> Result<bool, Box<dyn Error>> {
     let path = plist_path(LEGACY_DAEMON_LABEL)?;

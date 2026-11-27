@@ -19,6 +19,16 @@ pub enum Action {
     Unmute,
     Toggle,
     Watch,
+    /// Bring the running app's Settings window forward (opening Cordmic.app
+    /// again does this).
+    Settings,
+}
+
+/// What the engine tells the app.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Notice {
+    State(State),
+    ShowSettings,
 }
 
 /// The effective user ID of this process.
@@ -218,7 +228,7 @@ struct Link<C> {
     state: State,
     watchers: Vec<UnixStream>,
     // The app's own view of the state (the menu-bar icon).
-    notify: Option<Sender<State>>,
+    notify: Option<Sender<Notice>>,
     backoff: Backoff,
     next_attempt: Instant,
     // Last logged connection failure, so retries log only when the cause changes.
@@ -349,7 +359,7 @@ impl<C: FnMut() -> Result<Session, Box<dyn Error>>> Link<C> {
             println!("Microphone: {}", if muted { "muted" } else { "unmuted" });
         }
         if let Some(ref notify) = self.notify {
-            let _ = notify.send(state);
+            let _ = notify.send(Notice::State(state));
         }
         // Nonblocking writes: an unresponsive subscriber must not stall Discord.
         let reply = Reply::state(state);
@@ -376,6 +386,13 @@ impl<C: FnMut() -> Result<Session, Box<dyn Error>>> Link<C> {
                 return Ok(());
             }
         };
+        if action == Action::Settings {
+            if let Some(ref notify) = self.notify {
+                let _ = notify.send(Notice::ShowSettings);
+            }
+            let _ = send(&mut stream, &Reply::state(self.state));
+            return Ok(());
+        }
         if action == Action::Watch {
             if self.watchers.len() >= 64 {
                 let _ = send(&mut stream, &Reply::error("too many watchers".into()));
@@ -469,7 +486,7 @@ pub fn serve(
     server: Server,
     connect: impl FnMut() -> Result<Session, Box<dyn Error>>,
     commands: Receiver<Command>,
-    notify: Sender<State>,
+    notify: Sender<Notice>,
 ) -> Result<(), Box<dyn Error>> {
     let mut link = Link::new(connect);
     link.notify = Some(notify);
@@ -522,7 +539,7 @@ fn execute(session: &mut Session, action: Action) -> Result<bool, Box<dyn Error>
         Action::Mute => true,
         Action::Unmute => false,
         Action::Toggle => !current,
-        Action::Watch => return Err("watch is not a voice command".into()),
+        Action::Watch | Action::Settings => return Err("not a voice command".into()),
     };
     if current == desired {
         return Ok(current);
@@ -551,6 +568,7 @@ mod tests {
             (Action::Unmute, "\"unmute\""),
             (Action::Toggle, "\"toggle\""),
             (Action::Watch, "\"watch\""),
+            (Action::Settings, "\"settings\""),
         ] {
             assert_eq!(serde_json::to_string(&action).unwrap(), wire);
             assert_eq!(serde_json::from_str::<Action>(wire).unwrap(), action);
@@ -715,16 +733,29 @@ mod tests {
         let (session, discord, close) = fake_discord(true);
         sessions.borrow_mut().push(session);
         link.reconnect_if_due(Instant::now());
-        assert_eq!(app.try_recv(), Ok(State::Connected { muted: true }));
+        assert_eq!(
+            app.try_recv(),
+            Ok(Notice::State(State::Connected { muted: true }))
+        );
 
         // New credentials: drop the session and connect again without waiting.
         let (next, next_discord, next_close) = fake_discord(false);
         sessions.borrow_mut().push(next);
         link.reset();
-        assert_eq!(app.try_recv(), Ok(State::Disconnected));
+        assert_eq!(app.try_recv(), Ok(Notice::State(State::Disconnected)));
         link.reconnect_if_due(Instant::now());
-        assert_eq!(app.try_recv(), Ok(State::Connected { muted: false }));
+        assert_eq!(
+            app.try_recv(),
+            Ok(Notice::State(State::Connected { muted: false }))
+        );
         assert!(app.try_recv().is_err());
+
+        // Opening Cordmic.app again asks the running one for its Settings.
+        let (mut client, server) = UnixStream::pair().unwrap();
+        send(&mut client, &Action::Settings).unwrap();
+        link.handle_client(server).unwrap();
+        assert_eq!(app.try_recv(), Ok(Notice::ShowSettings));
+        assert_eq!(read_state(&mut client), State::Connected { muted: false });
         for (close, discord) in [(close, discord), (next_close, next_discord)] {
             let _ = close.send(());
             discord.join().unwrap();

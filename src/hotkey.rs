@@ -3,14 +3,8 @@ use global_hotkey::{
     hotkey::{HotKey, Modifiers},
 };
 use std::error::Error;
-
-/// A registered global shortcut. Carbon delivers its presses through the
-/// application's event loop, so register it on the main thread of a running
-/// NSApplication. It stays registered until dropped.
-pub struct Shortcut {
-    _manager: GlobalHotKeyManager,
-    id: u32,
-}
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 pub fn parse(spec: &str) -> Result<HotKey, Box<dyn Error>> {
     // Limit this interface to ordinary key combinations: media and modifier-only
@@ -39,31 +33,90 @@ pub fn parse(spec: &str) -> Result<HotKey, Box<dyn Error>> {
     Ok(hotkey)
 }
 
-impl std::fmt::Debug for Shortcut {
+/// The one global shortcut Cordmic registers. Carbon delivers its presses
+/// through the application's event loop, so use this on the main thread of a
+/// running NSApplication.
+pub struct Hotkey {
+    manager: GlobalHotKeyManager,
+    current: Option<HotKey>,
+    suspended: bool,
+    // The ID the press forwarder accepts; 0 while nothing is registered.
+    active_id: Arc<AtomicU32>,
+}
+
+impl std::fmt::Debug for Hotkey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Shortcut").field("id", &self.id).finish()
+        f.debug_struct("Hotkey")
+            .field("current", &self.current.map(|hotkey| hotkey.id()))
+            .field("suspended", &self.suspended)
+            .finish()
     }
 }
 
-impl Shortcut {
-    pub fn register(spec: &str) -> Result<Self, Box<dyn Error>> {
-        let hotkey = parse(spec)?;
-        let manager = GlobalHotKeyManager::new()?;
-        manager.register(hotkey).map_err(|err| {
-            format!("could not register shortcut {spec} (perhaps another app uses it): {err}")
-        })?;
+impl Hotkey {
+    pub fn new(active_id: Arc<AtomicU32>) -> Result<Self, Box<dyn Error>> {
         Ok(Self {
-            _manager: manager,
-            id: hotkey.id(),
+            manager: GlobalHotKeyManager::new()?,
+            current: None,
+            suspended: false,
+            active_id,
         })
     }
 
-    pub fn id(&self) -> u32 {
-        self.id
+    /// Switch to `spec` (None: no shortcut) and make it active, ending any
+    /// suspension. If `spec` cannot be registered, the previous shortcut is
+    /// registered again and the error says why.
+    pub fn set(&mut self, spec: Option<&str>) -> Result<(), Box<dyn Error>> {
+        let next = spec.map(parse).transpose()?;
+        let previous = self.current;
+        if !self.suspended
+            && let Some(previous) = previous
+        {
+            let _ = self.manager.unregister(previous);
+        }
+        self.suspended = false;
+        let registered = match (next, spec) {
+            (Some(hotkey), Some(spec)) => self.manager.register(hotkey).map_err(|err| {
+                format!(
+                    "{} is already in use by another app ({err}).",
+                    crate::shortcut::display(spec)
+                )
+            }),
+            _ => Ok(()),
+        };
+        match registered {
+            Ok(()) => self.current = next,
+            Err(_) => {
+                self.current = previous.filter(|hotkey| self.manager.register(*hotkey).is_ok());
+            }
+        }
+        self.publish();
+        Ok(registered?)
+    }
+
+    /// Stop the shortcut from firing, so its keys reach a shortcut recorder.
+    /// `set` makes it active again.
+    pub fn suspend(&mut self) {
+        if !self.suspended {
+            if let Some(hotkey) = self.current {
+                let _ = self.manager.unregister(hotkey);
+            }
+            self.suspended = true;
+            self.publish();
+        }
+    }
+
+    fn publish(&self) {
+        let id = match self.current {
+            Some(hotkey) if !self.suspended => hotkey.id(),
+            _ => 0,
+        };
+        self.active_id.store(id, Ordering::Relaxed);
     }
 }
 
 /// Block until the next press of any registered shortcut; returns its ID.
+/// Compare it with the `active_id` given to `Hotkey::new`.
 /// None once the event channel closes.
 pub fn next_press() -> Option<u32> {
     loop {

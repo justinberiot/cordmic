@@ -24,7 +24,7 @@ pub fn connect_saved() -> Result<Session, Box<dyn Error>> {
             return Err(err);
         }
         tokens = auth::refresh(&config, &tokens)
-            .map_err(|_| "could not refresh OAuth token; choose Set Up Cordmic… in the menu")?;
+            .map_err(|_| "could not refresh OAuth token; click Authorize in Cordmic Settings")?;
         auth::store_tokens(&config.client_id, &tokens)?;
         authenticate(&mut session, &tokens.access_token)?;
     }
