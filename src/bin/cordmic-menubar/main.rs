@@ -39,9 +39,9 @@ mod macos {
     #[derive(Debug)]
     struct AppDelegateIvars {
         status_item: OnceCell<Retained<NSStatusItem>>,
-        state_item: OnceCell<Retained<NSMenuItem>>,
-        toggle_item: OnceCell<Retained<NSMenuItem>>,
-        shortcut_item: OnceCell<Retained<NSMenuItem>>,
+        // The menu's first item: Mute or Unmute with the shortcut, Set Up
+        // Cordmic… before setup, or Waiting for Discord.
+        action_item: OnceCell<Retained<NSMenuItem>>,
         notices: Mutex<Receiver<Notice>>,
         commands: Sender<Command>,
         state: Cell<State>,
@@ -184,7 +184,11 @@ mod macos {
 
             #[unsafe(method(toggleMute:))]
             fn toggle_mute(&self, _sender: &AnyObject) {
-                let _ = self.ivars().commands.send(Command::Toggle);
+                if configured() {
+                    let _ = self.ivars().commands.send(Command::Toggle);
+                } else {
+                    self.show_settings();
+                }
             }
 
             #[unsafe(method(quit:))]
@@ -204,9 +208,7 @@ mod macos {
             let (event_sender, events) = mpsc::channel();
             let this = Self::alloc(mtm).set_ivars(AppDelegateIvars {
                 status_item: OnceCell::new(),
-                state_item: OnceCell::new(),
-                toggle_item: OnceCell::new(),
-                shortcut_item: OnceCell::new(),
+                action_item: OnceCell::new(),
                 notices: Mutex::new(notices),
                 commands,
                 state: Cell::new(State::Disconnected),
@@ -226,17 +228,16 @@ mod macos {
         fn install_status_item(&self) {
             let status_item = NSStatusBar::systemStatusBar().statusItemWithLength(-1.0);
             let menu = NSMenu::initWithTitle(NSMenu::alloc(self.mtm()), ns_string!("Cordmic"));
-            let state_item = add_item(&menu, "Discord disconnected", None, "", None);
-            state_item.setEnabled(false);
-            let toggle_item = add_item(
+            // Enabled state is set by hand: "Waiting for Discord" has an
+            // action but must stay disabled.
+            menu.setAutoenablesItems(false);
+            let action_item = add_item(
                 &menu,
-                "Toggle Mute",
+                "Waiting for Discord",
                 Some(sel!(toggleMute:)),
                 "",
                 Some(self),
             );
-            let shortcut_item = add_item(&menu, "No shortcut", None, "", None);
-            shortcut_item.setEnabled(false);
             menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
             add_item(
                 &menu,
@@ -248,9 +249,7 @@ mod macos {
             add_item(&menu, "Quit Cordmic", Some(sel!(quit:)), "q", Some(self));
             status_item.setMenu(Some(&menu));
             // Installed once, at launch.
-            let _ = self.ivars().state_item.set(state_item);
-            let _ = self.ivars().toggle_item.set(toggle_item);
-            let _ = self.ivars().shortcut_item.set(shortcut_item);
+            let _ = self.ivars().action_item.set(action_item);
             let _ = self.ivars().status_item.set(status_item);
         }
 
@@ -291,20 +290,46 @@ mod macos {
                 eprintln!("Shortcut unavailable: {err}");
             }
             *self.ivars().shortcut_error.borrow_mut() = result.err().map(|err| err.to_string());
-            self.refresh_shortcut_item();
+            self.refresh_action_item();
         }
 
-        fn refresh_shortcut_item(&self) {
-            let spec = Self::saved_shortcut();
-            let title = match (spec, self.ivars().shortcut_error.borrow().is_some()) {
-                (None, _) => "No shortcut".to_string(),
-                (Some(spec), false) => format!("Shortcut: {}", shortcut::display(&spec)),
-                (Some(spec), true) => {
-                    format!("Shortcut {} is unavailable", shortcut::display(&spec))
-                }
+        // The first menu item says what it does, which shows the state, and
+        // shows the shortcut beside it, as Hex and Spaceman do.
+        fn refresh_action_item(&self) {
+            let Some(item) = self.ivars().action_item.get() else {
+                return;
             };
-            if let Some(item) = self.ivars().shortcut_item.get() {
-                item.setTitle(&NSString::from_str(&title));
+            let state = self.ivars().state.get();
+            let (title, enabled) = match state {
+                _ if !configured() => ("Set Up Cordmic…", true),
+                State::Connected { muted: true } => ("Unmute", true),
+                State::Connected { muted: false } => ("Mute", true),
+                State::Disconnected => ("Waiting for Discord", false),
+            };
+            item.setTitle(&NSString::from_str(title));
+            item.setEnabled(enabled);
+            // Only a working shortcut is shown; Settings explains a broken one.
+            let chord = Self::saved_shortcut()
+                .filter(|_| self.ivars().shortcut_error.borrow().is_none())
+                .filter(|_| matches!(state, State::Connected { .. }))
+                .and_then(|spec| shortcut::Chord::parse(&spec));
+            match chord {
+                Some(chord) => {
+                    item.setKeyEquivalent(&NSString::from_str(&chord.key_equivalent()));
+                    let mut mask = NSEventModifierFlags::empty();
+                    for (held, flag) in [
+                        (chord.mods.control, NSEventModifierFlags::Control),
+                        (chord.mods.option, NSEventModifierFlags::Option),
+                        (chord.mods.shift, NSEventModifierFlags::Shift),
+                        (chord.mods.command, NSEventModifierFlags::Command),
+                    ] {
+                        if held {
+                            mask |= flag;
+                        }
+                    }
+                    item.setKeyEquivalentModifierMask(mask);
+                }
+                None => item.setKeyEquivalent(ns_string!("")),
             }
         }
 
@@ -366,7 +391,7 @@ mod macos {
                     self.ivars().recorder.borrow_mut().accepted();
                     *self.ivars().shortcut_error.borrow_mut() = None;
                     self.stop_key_monitor();
-                    self.refresh_shortcut_item();
+                    self.refresh_action_item();
                 }
                 Err(err) => {
                     // `set` restored the previous shortcut; keep it off while
@@ -483,39 +508,18 @@ mod macos {
             let Some(status_item) = self.ivars().status_item.get() else {
                 return;
             };
-            let (symbol, description, state_title, toggle_title, enabled, fallback) = match state {
-                State::Connected { muted: true } => (
-                    "waveform.slash",
-                    "Discord microphone muted",
-                    "Microphone: Muted",
-                    "Unmute",
-                    true,
-                    "●",
-                ),
-                State::Connected { muted: false } => (
-                    "waveform",
-                    "Discord microphone unmuted",
-                    "Microphone: Unmuted",
-                    "Mute",
-                    true,
-                    "○",
-                ),
-                State::Disconnected if !configured() => (
-                    "exclamationmark.circle",
-                    "Cordmic is not set up",
-                    "Not set up: open Settings",
-                    "Toggle Mute",
-                    false,
-                    "!",
-                ),
-                State::Disconnected => (
-                    "exclamationmark.circle",
-                    "Discord disconnected",
-                    "Discord disconnected",
-                    "Toggle Mute",
-                    false,
-                    "!",
-                ),
+            self.refresh_action_item();
+            let (symbol, description, fallback) = match state {
+                State::Connected { muted: true } => {
+                    ("waveform.slash", "Discord microphone muted", "●")
+                }
+                State::Connected { muted: false } => {
+                    ("waveform", "Discord microphone unmuted", "○")
+                }
+                State::Disconnected if !configured() => {
+                    ("exclamationmark.circle", "Cordmic is not set up", "!")
+                }
+                State::Disconnected => ("exclamationmark.circle", "Discord disconnected", "!"),
             };
             let description = NSString::from_str(description);
             if let Some(image) = NSImage::imageWithSystemSymbolName_accessibilityDescription(
@@ -533,13 +537,6 @@ mod macos {
             }
             #[allow(deprecated)]
             status_item.setToolTip(Some(&description));
-            if let Some(item) = self.ivars().state_item.get() {
-                item.setTitle(&NSString::from_str(state_title));
-            }
-            if let Some(item) = self.ivars().toggle_item.get() {
-                item.setTitle(&NSString::from_str(toggle_title));
-                item.setEnabled(enabled);
-            }
         }
     }
 

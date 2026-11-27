@@ -102,6 +102,20 @@ impl Chord {
         self.mods.symbols() + &self.key.name()
     }
 
+    /// The character AppKit uses as a menu item's key equivalent: the
+    /// lowercase letter or the digit, or for F1–F12 the private-use
+    /// characters NSF1FunctionKey (U+F704) onwards. The modifiers go in the
+    /// item's modifier mask.
+    pub fn key_equivalent(self) -> String {
+        match self.key {
+            Key::Letter(letter) => letter.to_ascii_lowercase().to_string(),
+            Key::Digit(digit) => digit.to_string(),
+            Key::Function(number) => char::from_u32(0xF704 + u32::from(number) - 1)
+                .map(String::from)
+                .unwrap_or_default(),
+        }
+    }
+
     /// Read a stored spec. Accepts the modifier names the config has always
     /// allowed (`Ctrl`/`Control`, `Alt`/`Option`, `Cmd`/`Command`/`Super`).
     pub fn parse(spec: &str) -> Option<Self> {
@@ -358,6 +372,15 @@ mod tests {
         assert_eq!(Chord::parse("Ctrl+Hyper+M"), None);
         assert_eq!(Chord::parse("Ctrl+F13"), None);
         assert_eq!(display("nonsense"), "nonsense");
+    }
+
+    #[test]
+    fn menu_key_equivalents() {
+        let chord = |spec| Chord::parse(spec).unwrap().key_equivalent();
+        assert_eq!(chord("Ctrl+Alt+M"), "m");
+        assert_eq!(chord("Cmd+Shift+5"), "5");
+        assert_eq!(chord("Ctrl+F1"), "\u{F704}");
+        assert_eq!(chord("Ctrl+F12"), "\u{F70F}");
     }
 
     #[test]

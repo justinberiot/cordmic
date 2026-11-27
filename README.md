@@ -88,12 +88,11 @@ The icon shows:
 - a crossed-out waveform while muted;
 - an exclamation mark while disconnected.
 
-Open the menu to:
+The menu has three items:
 
-- see the current Discord microphone state and the shortcut;
-- mute or unmute;
-- open **Settings…** (⌘,);
-- quit Cordmic.
+- **Mute** or **Unmute**, with the shortcut beside it. It reads **Set Up Cordmic…** before setup, and **Waiting for Discord** while Discord is not running;
+- **Settings…** (⌘,);
+- **Quit Cordmic**.
 
 **Quit Cordmic** stops everything, including the shortcut and the `cordmic` command. Open Cordmic.app to start it again; it also starts at the next login. If Cordmic crashes, it restarts by itself.
 
@@ -145,7 +144,7 @@ The Client Secret and OAuth tokens are separate Keychain items and are not delet
 
 ## Troubleshooting
 
-### The menu shows disconnected
+### The menu says "Waiting for Discord"
 
 Confirm that Discord Desktop is running, then ask Cordmic:
 
@@ -160,7 +159,7 @@ Logs are stored at:
 ~/Library/Application Support/cordmic/run/cordmic.log
 ```
 
-While Discord is closed, Cordmic keeps running and retries the connection, starting after 2 seconds and backing off to once a minute. `status`, `mute`, `unmute`, and `toggle` report that Discord is not connected, and the menu shows the disconnected state until Discord starts. Each change of state is logged once, not every retry. If the menu stays disconnected while Discord is running, check `cordmic.log` for the reason, for example an authentication failure.
+While Discord is closed, Cordmic keeps running and retries the connection, starting after 2 seconds and backing off to once a minute. `status`, `mute`, `unmute`, and `toggle` report that Discord is not connected, and the menu says "Waiting for Discord" until Discord starts. Each change of state is logged once, not every retry. If it stays that way while Discord is running, check `cordmic.log` for the reason, for example an authentication failure.
 
 ### Setup says the application is unauthorized
 
@@ -185,7 +184,7 @@ cordmic launch install
 
 ### The shortcut does not register
 
-Another application may own it; the menu then says the shortcut is unavailable. Record a different one in **Settings…**.
+Another application may own it; the menu then shows no shortcut beside **Mute**, and **Settings…** says why. Record a different one there.
 
 Ordinary Cordmic shortcuts use the macOS hotkey API and should not require Accessibility or Input Monitoring permission.
 
