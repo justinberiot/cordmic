@@ -145,7 +145,8 @@ impl SetupWindow {
         let id_field = NSTextField::new(mtm);
         id_field.setFrame(rect(150.0, 132.0, 346.0, 24.0));
         id_field.setPlaceholderString(Some(ns_string!("123456789012345678")));
-        if let Ok(existing) = config::load() {
+        let configured = config::load().ok();
+        if let Some(ref existing) = configured {
             id_field.setStringValue(&NSString::from_str(&existing.client_id));
         }
         add(&id_field);
@@ -158,6 +159,12 @@ impl SetupWindow {
         ));
         let secret_field = NSSecureTextField::new(mtm);
         secret_field.setFrame(rect(150.0, 96.0, 346.0, 24.0));
+        // The saved secret is never shown; say that it exists instead.
+        if configured.is_some() {
+            secret_field.setPlaceholderString(Some(ns_string!(
+                "Saved in Keychain; leave empty to keep it"
+            )));
+        }
         add(&secret_field);
 
         let status = label(mtm, "", rect(24.0, 50.0, 472.0, 36.0), true);
@@ -216,8 +223,9 @@ impl SetupWindow {
         self.connect.setEnabled(editable);
     }
 
-    /// Validate the fields and lock the form. Returns the ID and secret.
-    pub fn begin(&self) -> Option<(String, String)> {
+    /// Validate the fields and lock the form. Returns the ID and the secret,
+    /// or None for the secret to reuse the one saved in Keychain.
+    pub fn begin(&self) -> Option<(String, Option<String>)> {
         let id = self.id_field.stringValue().to_string().trim().to_owned();
         let secret = self
             .secret_field
@@ -229,13 +237,9 @@ impl SetupWindow {
             self.set_status(&format!("{err}."), true);
             return None;
         }
-        if secret.is_empty() {
-            self.set_status("Enter the Client Secret.", true);
-            return None;
-        }
         self.set_editable(false);
         self.set_status("Connecting to Discord…", false);
-        Some((id, secret))
+        Some((id, Some(secret).filter(|secret| !secret.is_empty())))
     }
 
     /// Show progress. Returns Some(at_login) once setup has finished.
@@ -273,9 +277,9 @@ pub fn copy_redirect() {
 }
 
 /// Run setup on a background thread and report its progress.
-pub fn spawn(id: String, secret: String, events: Sender<Event>) {
+pub fn spawn(id: String, secret: Option<String>, events: Sender<Event>) {
     thread::spawn(move || {
-        let event = match run(&id, &secret, &events) {
+        let event = match run(&id, secret, &events) {
             Ok(at_login) => Event::Done { at_login },
             Err(err) => Event::Failed(capitalize(&err.to_string())),
         };
@@ -283,7 +287,13 @@ pub fn spawn(id: String, secret: String, events: Sender<Event>) {
     });
 }
 
-fn run(id: &str, secret: &str, events: &Sender<Event>) -> Result<bool, Box<dyn Error>> {
+fn run(id: &str, secret: Option<String>, events: &Sender<Event>) -> Result<bool, Box<dyn Error>> {
+    // Read Keychain here, off the main thread: it can block on a prompt.
+    let secret = match secret {
+        Some(secret) => secret,
+        None => cordmic::auth::load_secret(id)
+            .map_err(|_| "enter the Client Secret: none is saved for this Application ID")?,
+    };
     cordmic::setup::wait_for_discord(|| {
         let _ = events.send(Event::Status(
             "Waiting for Discord Desktop to start…".into(),
@@ -293,7 +303,7 @@ fn run(id: &str, secret: &str, events: &Sender<Event>) -> Result<bool, Box<dyn E
     let _ = events.send(Event::Status(
         "Approve Cordmic in the Discord window.".into(),
     ));
-    cordmic::setup::authorize(&mut session, id, secret)?;
+    cordmic::setup::authorize(&mut session, id, &secret)?;
     drop(session);
     // Development builds would leave launchd pointing into target/.
     if !launch::running_from_app() {

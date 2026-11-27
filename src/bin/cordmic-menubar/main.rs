@@ -143,8 +143,16 @@ mod macos {
 
             #[unsafe(method(openConfig:))]
             fn open_config(&self, _sender: &AnyObject) {
+                // -t: the default text editor. No app claims .toml files, so a
+                // plain `open` fails.
                 if let Ok(path) = cordmic::config::path() {
-                    let _ = std::process::Command::new("open").arg(path).spawn();
+                    let opened = std::process::Command::new("/usr/bin/open")
+                        .arg("-t")
+                        .arg(&path)
+                        .status();
+                    if !opened.is_ok_and(|status| status.success()) {
+                        eprintln!("Could not open {}", path.display());
+                    }
                 }
             }
 

@@ -47,7 +47,7 @@ Open Cordmic from `~/Applications`; the install script opens it for you the firs
 
 Cordmic then connects, starts at each login, and confirms with "Cordmic is ready". macOS may ask whether Cordmic can access its Keychain items; choose **Always Allow**.
 
-To authorize again or switch to a different Discord application, choose **Set Up Cordmic…** from the menu.
+To authorize again or switch to a different Discord application, choose **Set Up Cordmic…** from the menu. The window never shows the saved Client Secret; leave the field empty to keep it.
 
 Setup stores:
 

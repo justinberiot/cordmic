@@ -38,7 +38,7 @@ pub fn load_tokens(id: &str) -> Result<Tokens, Box<dyn Error>> {
 }
 
 #[cfg(target_os = "macos")]
-fn load_secret(id: &str) -> Result<String, Box<dyn Error>> {
+pub fn load_secret(id: &str) -> Result<String, Box<dyn Error>> {
     Ok(entry(id, "client-secret")?
         .get_password()
         .map_err(|_| "no Client Secret in Keychain; choose Set Up Cordmic… in the menu")?)
