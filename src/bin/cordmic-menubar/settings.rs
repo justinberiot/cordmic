@@ -1,25 +1,32 @@
-//! The Settings window (⌘,): the Discord application, the shortcut and
-//! starting at login. It doubles as first-run setup. Changes apply at once,
-//! with no Save button: the shortcut is registered and saved when recorded,
-//! the login item changes when toggled, and Authorize saves the credentials.
+//! The Settings window (⌘,), laid out like the settings of Anomaly's Hex and
+//! Spaceman: a sidebar of pages, each a title and rounded cards of rows. It
+//! doubles as first-run setup, opening on the Discord page.
 //!
-//! The window only draws and reads controls. The app delegate owns the
-//! shortcut recorder and the hotkey; background threads do the slow work
-//! (Discord, Keychain, launchctl) and report back through `Event`.
+//! Changes apply at once, with no Save button: the shortcut is registered and
+//! saved when recorded, the login item changes when toggled, and Authorize
+//! saves the credentials. The window only draws and reads controls. The app
+//! delegate owns the shortcut recorder and the hotkey; background threads do
+//! the slow work (Discord, Keychain, launchctl) and report back through `Event`.
+mod widgets;
+
 use cordmic::control::State;
 use cordmic::{config, launch};
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, Sel};
+use objc2::runtime::AnyObject;
 use objc2::{MainThreadOnly, sel};
 use objc2_app_kit::{
-    NSApplication, NSBackingStoreType, NSButton, NSColor, NSControlStateValueOff,
-    NSControlStateValueOn, NSFont, NSPasteboard, NSResponder, NSSecureTextField, NSTextField,
-    NSView, NSWindow, NSWindowStyleMask,
+    NSApplication, NSBackingStoreType, NSBox, NSBoxType, NSButton, NSCellImagePosition, NSColor,
+    NSControlStateValueOff, NSControlStateValueOn, NSFont, NSImage, NSPasteboard,
+    NSSecureTextField, NSSwitch, NSTextAlignment, NSTextField, NSTitlePosition,
+    NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView,
+    NSWindow, NSWindowStyleMask, NSWindowTitleVisibility,
 };
-use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize, NSString, ns_string};
+use objc2_foundation::{MainThreadMarker, NSString, ns_string};
+use std::cell::Cell;
 use std::error::Error;
 use std::sync::mpsc::Sender;
 use std::thread;
+use widgets::{FlippedView, Page, Row, SIDEBAR_W, TITLEBAR_H, Tone, WINDOW, rect, set_detail};
 
 pub const PORTAL_URL: &str = "https://discord.com/developers/applications";
 
@@ -33,102 +40,95 @@ pub enum Event {
     Authorized {
         first: bool,
     },
-    /// Turning "Start at login" on or off finished.
+    /// Turning "Launch at login" on or off finished.
     LoginItem(Result<(), String>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tab {
+    General,
+    Discord,
 }
 
 #[derive(Debug)]
 pub struct SettingsWindow {
     window: Retained<NSWindow>,
+    general: Retained<FlippedView>,
+    discord: Retained<FlippedView>,
+    general_tab: Retained<NSButton>,
+    discord_tab: Retained<NSButton>,
+    selection: Retained<NSBox>,
+    recorder: Retained<NSButton>,
+    recorder_detail: Retained<NSTextField>,
+    login: Retained<NSSwitch>,
+    login_detail: Retained<NSTextField>,
+    connection: Retained<NSTextField>,
+    authorize: Retained<NSButton>,
     id_field: Retained<NSTextField>,
     secret_field: Retained<NSSecureTextField>,
-    status: Retained<NSTextField>,
-    authorize: Retained<NSButton>,
-    recorder: Retained<NSButton>,
-    recorder_hint: Retained<NSTextField>,
-    login: Retained<NSButton>,
-    login_note: Retained<NSTextField>,
     // Authorization is running: the Discord fields stay locked.
-    busy: std::cell::Cell<bool>,
+    busy: Cell<bool>,
+    state: Cell<State>,
 }
 
-const WIDTH: f64 = 540.0;
-const HEIGHT: f64 = 548.0;
-const RAIL: f64 = 24.0;
-const FIELD_X: f64 = 150.0;
-const CONTROL_END: f64 = WIDTH - RAIL;
-const HINT: &str = "Click, then press the new keys. Esc cancels; ⌫ removes the shortcut.";
+const TAB_H: f64 = 28.0;
+const TAB_TOP: f64 = TITLEBAR_H + 24.0;
+const TAB_GAP: f64 = 4.0;
 
-// Frames measured from the window's top-left; AppKit's origin is bottom-left.
-fn at(x: f64, top: f64, width: f64, height: f64) -> NSRect {
-    NSRect::new(
-        NSPoint::new(x, HEIGHT - top - height),
-        NSSize::new(width, height),
+fn tab_frame(index: usize) -> objc2_foundation::NSRect {
+    rect(
+        10.0,
+        TAB_TOP + index as f64 * (TAB_H + TAB_GAP),
+        SIDEBAR_W - 20.0,
+        TAB_H,
     )
 }
 
-fn label(mtm: MainThreadMarker, text: &str, frame: NSRect) -> Retained<NSTextField> {
-    let label = NSTextField::wrappingLabelWithString(&NSString::from_str(text), mtm);
-    label.setFrame(frame);
-    label
-}
-
-fn muted(mtm: MainThreadMarker, text: &str, frame: NSRect) -> Retained<NSTextField> {
-    let label = label(mtm, text, frame);
-    label.setFont(Some(&NSFont::systemFontOfSize(11.0)));
-    label.setTextColor(Some(&NSColor::secondaryLabelColor()));
-    label
-}
-
-fn heading(mtm: MainThreadMarker, text: &str, top: f64) -> Retained<NSTextField> {
-    let heading = NSTextField::labelWithString(&NSString::from_str(text), mtm);
-    heading.setFrame(at(RAIL, top, WIDTH - 2.0 * RAIL, 18.0));
-    heading.setFont(Some(&NSFont::boldSystemFontOfSize(13.0)));
-    heading
-}
-
-fn button(
+fn sidebar_tab(
     mtm: MainThreadMarker,
     title: &str,
+    icon: &str,
     target: &AnyObject,
-    action: Sel,
-    frame: NSRect,
+    action: objc2::runtime::Sel,
+    index: usize,
 ) -> Retained<NSButton> {
-    // SAFETY: `target` is the app delegate, which outlives the window and
-    // implements every action passed here.
-    let button = unsafe {
-        NSButton::buttonWithTitle_target_action(
-            &NSString::from_str(title),
-            Some(target),
-            Some(action),
-            mtm,
-        )
-    };
-    button.setFrame(frame);
-    button
+    let tab = widgets::button(mtm, &format!(" {title}"), target, action);
+    tab.setBordered(false);
+    if let Some(image) =
+        NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(icon), None)
+    {
+        tab.setImage(Some(&image));
+        tab.setImagePosition(NSCellImagePosition::ImageLeading);
+    }
+    tab.setAlignment(NSTextAlignment::Left);
+    tab.setFont(Some(&NSFont::systemFontOfSize(13.0)));
+    let frame = tab_frame(index);
+    tab.setFrame(rect(
+        frame.origin.x + 8.0,
+        frame.origin.y,
+        frame.size.width - 16.0,
+        frame.size.height,
+    ));
+    tab
 }
 
-fn set_text(field: &NSTextField, text: &str, error: bool) {
-    field.setStringValue(&NSString::from_str(text));
-    let color = if error {
-        NSColor::systemRedColor()
-    } else {
-        NSColor::secondaryLabelColor()
-    };
-    field.setTextColor(Some(&color));
+fn field_size() -> (f64, f64) {
+    (240.0, 22.0)
 }
 
 impl SettingsWindow {
-    /// Build the window. Its controls send `openPortal:`, `copyRedirect:`,
-    /// `authorize:`, `recordShortcut:`, `toggleLogin:` and `showConfig:` to
-    /// `target`.
+    /// Build the window. Its controls send `showGeneral:`, `showDiscord:`,
+    /// `recordShortcut:`, `toggleLogin:`, `showConfig:`, `authorize:`,
+    /// `openPortal:` and `copyRedirect:` to `target`.
     pub fn new(mtm: MainThreadMarker, target: &AnyObject) -> Self {
         // SAFETY: a fresh allocation, initialised once with valid constants.
         let window = unsafe {
             NSWindow::initWithContentRect_styleMask_backing_defer(
                 NSWindow::alloc(mtm),
-                NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(WIDTH, HEIGHT)),
-                NSWindowStyleMask::Titled | NSWindowStyleMask::Closable,
+                rect(0.0, 0.0, WINDOW.width, WINDOW.height),
+                NSWindowStyleMask::Titled
+                    | NSWindowStyleMask::Closable
+                    | NSWindowStyleMask::FullSizeContentView,
                 NSBackingStoreType::Buffered,
                 false,
             )
@@ -137,110 +137,60 @@ impl SettingsWindow {
         // with `true`, AppKit would release it a second time on close.
         unsafe { window.setReleasedWhenClosed(false) };
         window.setTitle(ns_string!("Cordmic Settings"));
-        let content = window.contentView().unwrap_or_else(|| {
-            let view = NSView::new(mtm);
-            window.setContentView(Some(&view));
-            view
-        });
-        let add = |view: &NSView| content.addSubview(view);
-        let text_width = WIDTH - 2.0 * RAIL;
+        window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
+        window.setTitlebarAppearsTransparent(true);
+        let root = FlippedView::with_frame(mtm, rect(0.0, 0.0, WINDOW.width, WINDOW.height));
+        window.setContentView(Some(&root));
 
-        // Discord
-        add(&heading(mtm, "Discord", 20.0));
-        add(&label(
+        // Sidebar: translucent, under the traffic lights.
+        let sidebar = NSVisualEffectView::new(mtm);
+        sidebar.setFrame(rect(0.0, 0.0, SIDEBAR_W, WINDOW.height));
+        sidebar.setMaterial(NSVisualEffectMaterial::Sidebar);
+        sidebar.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
+        sidebar.setState(NSVisualEffectState::FollowsWindowActiveState);
+        root.addSubview(&sidebar);
+        let selection = NSBox::new(mtm);
+        selection.setBoxType(NSBoxType::Custom);
+        selection.setTitlePosition(NSTitlePosition::NoTitle);
+        selection.setBorderWidth(0.0);
+        selection.setCornerRadius(6.0);
+        selection.setFillColor(&NSColor::labelColor().colorWithAlphaComponent(0.1));
+        root.addSubview(&selection);
+        let general_tab = sidebar_tab(mtm, "General", "gearshape", target, sel!(showGeneral:), 0);
+        let discord_tab = sidebar_tab(
             mtm,
-            "Cordmic connects through a Discord application of your own: Discord lets only \
-             an application's owner and testers control voice settings.",
-            at(RAIL, 44.0, text_width, 34.0),
-        ));
-        add(&muted(
-            mtm,
-            &format!(
-                "Create an application, add {} under OAuth2 › Redirects, then paste its \
-                 Application ID and Client Secret here.",
-                config::REDIRECT_URI
-            ),
-            at(RAIL, 84.0, text_width, 30.0),
-        ));
-        add(&button(
-            mtm,
-            "Open Developer Portal",
+            "Discord",
+            "bubble.left.and.bubble.right",
             target,
-            sel!(openPortal:),
-            at(RAIL - 6.0, 120.0, 200.0, 28.0),
-        ));
-        add(&button(
-            mtm,
-            "Copy Redirect URL",
-            target,
-            sel!(copyRedirect:),
-            at(RAIL + 198.0, 120.0, 170.0, 28.0),
-        ));
-
-        let field_width = CONTROL_END - FIELD_X;
-        let id_label = NSTextField::labelWithString(ns_string!("Application ID"), mtm);
-        id_label.setFrame(at(RAIL, 166.0, 120.0, 20.0));
-        add(&id_label);
-        let id_field = NSTextField::new(mtm);
-        id_field.setFrame(at(FIELD_X, 163.0, field_width, 24.0));
-        id_field.setPlaceholderString(Some(ns_string!("123456789012345678")));
-        add(&id_field);
-
-        let secret_label = NSTextField::labelWithString(ns_string!("Client Secret"), mtm);
-        secret_label.setFrame(at(RAIL, 200.0, 120.0, 20.0));
-        add(&secret_label);
-        let secret_field = NSSecureTextField::new(mtm);
-        secret_field.setFrame(at(FIELD_X, 197.0, field_width, 24.0));
-        add(&secret_field);
-
-        let status = muted(mtm, "", at(RAIL, 236.0, 350.0, 34.0));
-        add(&status);
-        let authorize = button(
-            mtm,
-            "Authorize",
-            target,
-            sel!(authorize:),
-            at(CONTROL_END - 124.0, 234.0, 130.0, 28.0),
+            sel!(showDiscord:),
+            1,
         );
-        // The one primary action: Return in the Discord fields.
-        authorize.setKeyEquivalent(ns_string!("\r"));
-        add(&authorize);
-
-        // Shortcut
-        add(&heading(mtm, "Shortcut", 296.0));
-        let toggle_label = NSTextField::labelWithString(ns_string!("Toggle mute"), mtm);
-        toggle_label.setFrame(at(RAIL, 325.0, 200.0, 20.0));
-        add(&toggle_label);
-        let recorder = button(
-            mtm,
-            "Record Shortcut",
-            target,
-            sel!(recordShortcut:),
-            at(CONTROL_END - 214.0, 320.0, 220.0, 28.0),
-        );
-        add(&recorder);
-        let recorder_hint = muted(mtm, HINT, at(RAIL, 354.0, text_width, 30.0));
-        add(&recorder_hint);
+        root.addSubview(&general_tab);
+        root.addSubview(&discord_tab);
+        let version = widgets::detail(mtm, &format!("Version {}", env!("CARGO_PKG_VERSION")));
+        version.setFrame(rect(18.0, WINDOW.height - 32.0, SIDEBAR_W - 36.0, 16.0));
+        root.addSubview(&version);
 
         // General
-        add(&heading(mtm, "General", 404.0));
-        // SAFETY: as for `button`: the delegate implements toggleLogin:.
-        let login = unsafe {
-            NSButton::checkboxWithTitle_target_action(
-                ns_string!("Start Cordmic at login"),
-                Some(target),
-                Some(sel!(toggleLogin:)),
-                mtm,
-            )
-        };
-        login.setFrame(at(RAIL - 2.0, 430.0, 300.0, 20.0));
-        add(&login);
-        let login_note = muted(mtm, "", at(RAIL + 20.0, 452.0, text_width - 20.0, 30.0));
-        add(&login_note);
-
-        let config_label = NSTextField::labelWithString(ns_string!("Config file"), mtm);
-        config_label.setFrame(at(RAIL, 497.0, 100.0, 20.0));
-        add(&config_label);
+        let mut page = Page::new(mtm, "General");
+        let recorder = widgets::button(mtm, "Record Shortcut", target, sel!(recordShortcut:));
+        let recorder_detail = widgets::detail(mtm, "");
+        let login = NSSwitch::new(mtm);
+        // SAFETY: the delegate implements toggleLogin: and outlives the window.
+        unsafe {
+            login.setTarget(Some(target));
+            login.setAction(Some(sel!(toggleLogin:)));
+        }
+        let login_detail = widgets::detail(mtm, "");
+        page.card(vec![
+            Row::new("keyboard", "Toggle mute")
+                .detail(&recorder_detail)
+                .control(&recorder, 140.0, 28.0),
+            Row::new("power", "Launch at login")
+                .detail(&login_detail)
+                .control(&login, 40.0, 22.0),
+        ]);
+        page.section("Configuration");
         let path = config::path()
             .map(|path| {
                 let path = path.display().to_string();
@@ -250,30 +200,95 @@ impl SettingsWindow {
                 }
             })
             .unwrap_or_default();
-        add(&muted(mtm, &path, at(FIELD_X - 30.0, 499.0, 250.0, 18.0)));
-        add(&button(
-            mtm,
-            "Show in Finder",
-            target,
-            sel!(showConfig:),
-            at(CONTROL_END - 124.0, 492.0, 130.0, 28.0),
-        ));
+        let show = widgets::button(mtm, "Show in Finder", target, sel!(showConfig:));
+        page.card(vec![
+            Row::new("doc.text", "config.toml")
+                .detail(&widgets::detail(mtm, &path))
+                .control(&show, 130.0, 28.0),
+        ]);
+        let general = page.view;
 
+        // Discord
+        let mut page = Page::new(mtm, "Discord");
+        let connection = widgets::detail(mtm, "");
+        let authorize = widgets::button(mtm, "Authorize", target, sel!(authorize:));
+        page.card(vec![
+            Row::new("antenna.radiowaves.left.and.right", "Connection")
+                .detail(&connection)
+                .control(&authorize, 130.0, 28.0),
+        ]);
+        page.section("Application");
+        let (field_w, field_h) = field_size();
+        let id_field = NSTextField::new(mtm);
+        id_field.setPlaceholderString(Some(ns_string!("123456789012345678")));
+        let secret_field = NSSecureTextField::new(mtm);
+        page.card(vec![
+            Row::new("number", "Application ID").control(&id_field, field_w, field_h),
+            Row::new("key", "Client Secret").control(&secret_field, field_w, field_h),
+        ]);
+        page.section("Create an application");
+        let portal = widgets::button(mtm, "Open Portal", target, sel!(openPortal:));
+        let copy = widgets::button(mtm, "Copy URL", target, sel!(copyRedirect:));
+        page.card(vec![
+            Row::new("1.circle", "Create an application")
+                .detail(&widgets::detail(mtm, "In the Discord Developer Portal"))
+                .control(&portal, 120.0, 28.0),
+            Row::new("2.circle", "Add the redirect URL")
+                .detail(&widgets::detail(
+                    mtm,
+                    &format!("{} under OAuth2 › Redirects", config::REDIRECT_URI),
+                ))
+                .control(&copy, 120.0, 28.0),
+            Row::new("3.circle", "Paste its ID and secret above")
+                .detail(&widgets::detail(mtm, "Both are on its OAuth2 page")),
+        ]);
+        let discord = page.view;
+
+        root.addSubview(&general);
+        root.addSubview(&discord);
         window.setAutorecalculatesKeyViewLoop(true);
         let this = Self {
             window,
+            general,
+            discord,
+            general_tab,
+            discord_tab,
+            selection,
+            recorder,
+            recorder_detail,
+            login,
+            login_detail,
+            connection,
+            authorize,
             id_field,
             secret_field,
-            status,
-            authorize,
-            recorder,
-            recorder_hint,
-            login,
-            login_note,
-            busy: std::cell::Cell::new(false),
+            busy: Cell::new(false),
+            state: Cell::new(State::Disconnected),
         };
+        this.select(Tab::General);
         this.reload();
         this
+    }
+
+    pub fn select(&self, tab: Tab) {
+        self.general.setHidden(tab != Tab::General);
+        self.discord.setHidden(tab != Tab::Discord);
+        let index = match tab {
+            Tab::General => 0,
+            Tab::Discord => 1,
+        };
+        self.selection.setFrame(tab_frame(index));
+        for (button, selected) in [
+            (&self.general_tab, tab == Tab::General),
+            (&self.discord_tab, tab == Tab::Discord),
+        ] {
+            let tint = if selected {
+                NSColor::labelColor()
+            } else {
+                NSColor::secondaryLabelColor()
+            };
+            button.setContentTintColor(Some(&tint));
+        }
     }
 
     /// Refresh the controls from the saved config and login item.
@@ -283,20 +298,20 @@ impl SettingsWindow {
             self.id_field
                 .setStringValue(&NSString::from_str(&existing.client_id));
             // The saved secret is never shown; say that it exists instead.
-            self.secret_field.setPlaceholderString(Some(ns_string!(
-                "Saved in Keychain; leave empty to keep it"
-            )));
+            self.secret_field
+                .setPlaceholderString(Some(ns_string!("Saved in Keychain")));
         }
         self.secret_field.setStringValue(ns_string!(""));
         self.recorder.setEnabled(configured.is_some());
         if configured.is_none() {
-            set_text(
-                &self.recorder_hint,
-                "Available once Cordmic is authorized.",
-                false,
+            set_detail(
+                &self.recorder_detail,
+                "Available once Cordmic is connected to Discord",
+                Tone::Muted,
             );
         }
         self.reload_login(None);
+        self.set_connection(self.state.get());
     }
 
     /// Show the login item's state, or an error from changing it.
@@ -309,24 +324,16 @@ impl SettingsWindow {
             NSControlStateValueOff
         });
         self.login.setEnabled(from_app);
-        match error {
-            Some(error) => set_text(&self.login_note, error, true),
-            None if !from_app => set_text(
-                &self.login_note,
-                "Development builds can't start at login. Install Cordmic.app to use this.",
-                false,
+        let (text, tone) = match error {
+            Some(error) => (error, Tone::Error),
+            None if !from_app => (
+                "Only the installed Cordmic.app can launch at login",
+                Tone::Muted,
             ),
-            None if !on => set_text(
-                &self.login_note,
-                "Quit stays quit until you open Cordmic again.",
-                false,
-            ),
-            None => set_text(
-                &self.login_note,
-                "Cordmic also restarts by itself if it crashes.",
-                false,
-            ),
-        }
+            None if on => ("Also restarts Cordmic if it crashes", Tone::Muted),
+            None => ("Quit stays quit until you open Cordmic again", Tone::Muted),
+        };
+        set_detail(&self.login_detail, text, tone);
     }
 
     pub fn login_requested(&self) -> bool {
@@ -337,18 +344,17 @@ impl SettingsWindow {
         self.login.setEnabled(enabled);
     }
 
-    pub fn show(&self, mtm: MainThreadMarker) {
+    pub fn show(&self, mtm: MainThreadMarker, tab: Tab) {
+        self.select(tab);
         if !self.window.isVisible() {
             self.window.center();
         }
         self.window.makeKeyAndOrderFront(None);
-        let field: &NSResponder = if self.id_field.stringValue().length() == 0 {
-            &self.id_field
+        // Focus a field only when it needs typing; otherwise nothing is selected.
+        if tab == Tab::Discord && config::load().is_err() {
+            self.window.makeFirstResponder(Some(&self.id_field));
         } else {
-            &self.secret_field
-        };
-        if config::load().is_err() {
-            self.window.makeFirstResponder(Some(field));
+            self.window.makeFirstResponder(None);
         }
         // An accessory app must activate itself to bring its window forward.
         #[allow(deprecated)]
@@ -363,27 +369,41 @@ impl SettingsWindow {
         self.window.isKeyWindow()
     }
 
-    /// The connection state, below the Discord fields.
+    /// The connection row. Authorize is the primary action only while it is
+    /// needed: before setup, or while Discord is not connected.
     pub fn set_connection(&self, state: State) {
+        self.state.set(state);
         if self.busy.get() {
             return;
         }
-        let text = match state {
-            _ if config::load().is_err() => "Not set up yet.",
-            State::Connected { .. } => "Connected to Discord.",
-            State::Disconnected => {
-                "Not connected. Cordmic retries while Discord starts; if this stays, authorize again."
-            }
+        let configured = config::load().is_ok();
+        let (text, tone) = match state {
+            _ if !configured => ("Not set up yet: follow the steps below", Tone::Muted),
+            State::Connected { .. } => ("● Connected to Discord", Tone::Good),
+            State::Disconnected => ("● Waiting for Discord", Tone::Warning),
         };
-        set_text(&self.status, text, false);
+        set_detail(&self.connection, text, tone);
+        let needed = !matches!(state, State::Connected { .. }) || !configured;
+        self.authorize.setKeyEquivalent(if needed {
+            ns_string!("\r")
+        } else {
+            ns_string!("")
+        });
     }
 
-    pub fn set_recorder(&self, title: &str, message: Option<&str>) {
+    /// The recorder's keycap title, and its row's second line: a refusal, a
+    /// hint while listening, or how to change it.
+    pub fn set_recorder(&self, title: &str, error: Option<&str>, listening: bool) {
         self.recorder.setTitle(&NSString::from_str(title));
-        match message {
-            Some(message) => set_text(&self.recorder_hint, message, true),
-            None => set_text(&self.recorder_hint, HINT, false),
-        }
+        let (text, tone) = match error {
+            Some(error) => (error, Tone::Error),
+            None if listening => (
+                "Press the new keys. Esc cancels, ⌫ removes it.",
+                Tone::Muted,
+            ),
+            None => ("Click the shortcut to change it", Tone::Muted),
+        };
+        set_detail(&self.recorder_detail, text, tone);
     }
 
     fn set_editable(&self, editable: bool) {
@@ -403,29 +423,29 @@ impl SettingsWindow {
             .trim()
             .to_owned();
         if let Err(err) = config::validate_id(&id) {
-            set_text(&self.status, &format!("{err}."), true);
+            set_detail(&self.connection, &format!("{err}"), Tone::Error);
             return None;
         }
         self.busy.set(true);
         self.set_editable(false);
-        set_text(&self.status, "Connecting to Discord…", false);
+        set_detail(&self.connection, "Connecting to Discord…", Tone::Muted);
         Some((id, Some(secret).filter(|secret| !secret.is_empty())))
     }
 
     /// Show authorization progress.
     pub fn apply(&self, event: &Event) {
         match event {
-            Event::Status(text) => set_text(&self.status, text, false),
+            Event::Status(text) => set_detail(&self.connection, text, Tone::Muted),
             Event::Failed(text) => {
                 self.busy.set(false);
-                set_text(&self.status, text, true);
+                set_detail(&self.connection, text, Tone::Error);
                 self.set_editable(true);
             }
             Event::Authorized { .. } => {
                 self.busy.set(false);
                 self.set_editable(true);
                 self.reload();
-                set_text(&self.status, "Authorized. Connecting…", false);
+                set_detail(&self.connection, "Authorized. Connecting…", Tone::Muted);
             }
             Event::LoginItem(_) => {}
         }

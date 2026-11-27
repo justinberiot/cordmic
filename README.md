@@ -63,10 +63,13 @@ Setup stores:
 
 Open **Settings…** (⌘,) from the menu, or open Cordmic.app again while it runs. Changes apply at once; there is no Save button.
 
-- **Discord**: the Application ID and Client Secret, the connection state, and **Authorize**.
-- **Shortcut**: the default is ⌃⌥M. Click the shortcut, then press the new keys. Shortcuts end in a letter, digit, or F1–F12 and include ⌘, ⌃ or ⌥; ⇧ is optional. Esc cancels, and ⌫ removes the shortcut. A shortcut another app already uses is refused, and the old one stays.
-- **Start Cordmic at login**: on after setup. Turned off, Quit stays quit until you open Cordmic again.
-- **Config file**: **Show in Finder** reveals `config.toml`.
+**General**
+
+- **Toggle mute**: the default is ⌃⌥M. Click the shortcut, then press the new keys. Shortcuts end in a letter, digit, or F1–F12 and include ⌘, ⌃ or ⌥; ⇧ is optional. Esc cancels, and ⌫ removes the shortcut. A shortcut another app already uses is refused, and the old one stays.
+- **Launch at login**: on after setup. Turned off, Quit stays quit until you open Cordmic again.
+- **config.toml**: **Show in Finder** reveals the file.
+
+**Discord**: the connection state and **Authorize**, the Application ID and Client Secret, and the steps to create a Discord application. Settings opens here until Cordmic is set up.
 
 `config.toml` holds the Application ID and the shortcut, so you can also keep it in your dotfiles:
 

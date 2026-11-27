@@ -12,7 +12,7 @@ mod macos {
     //! Cordmic itself: the status item, Settings and the global shortcut on the
     //! main thread; the Discord connection and control socket on the
     //! "discord" thread; and a thread that forwards shortcut presses to it.
-    use crate::settings::{self, Event, SettingsWindow};
+    use crate::settings::{self, Event, SettingsWindow, Tab};
     use block2::RcBlock;
     use cordmic::control::{self, Command, Notice, State};
     use cordmic::hotkey::{self, Hotkey};
@@ -130,6 +130,16 @@ mod macos {
             #[unsafe(method(showSettings:))]
             fn show_settings_action(&self, _sender: &AnyObject) {
                 self.show_settings();
+            }
+
+            #[unsafe(method(showGeneral:))]
+            fn show_general(&self, _sender: &AnyObject) {
+                self.settings().select(Tab::General);
+            }
+
+            #[unsafe(method(showDiscord:))]
+            fn show_discord(&self, _sender: &AnyObject) {
+                self.settings().select(Tab::Discord);
             }
 
             #[unsafe(method(openPortal:))]
@@ -250,12 +260,18 @@ mod macos {
                 .get_or_init(|| SettingsWindow::new(self.mtm(), self))
         }
 
+        // Open on Discord until Cordmic is set up, then on General.
         fn show_settings(&self) {
             let window = self.settings();
             window.reload();
             window.set_connection(self.ivars().state.get());
             self.refresh_recorder();
-            window.show(self.mtm());
+            let tab = if configured() {
+                Tab::General
+            } else {
+                Tab::Discord
+            };
+            window.show(self.mtm(), tab);
         }
 
         fn saved_shortcut() -> Option<String> {
@@ -302,12 +318,11 @@ mod macos {
             let recorder = self.ivars().recorder.borrow();
             let spec = Self::saved_shortcut();
             let error = self.ivars().shortcut_error.borrow();
-            let message = recorder.message().or(if recorder.is_listening() {
-                None
-            } else {
-                error.as_deref()
-            });
-            window.set_recorder(&recorder.title(spec.as_deref()), message);
+            let listening = recorder.is_listening();
+            let message = recorder
+                .message()
+                .or(if listening { None } else { error.as_deref() });
+            window.set_recorder(&recorder.title(spec.as_deref()), message, listening);
         }
 
         /// Feed the shortcut recorder and carry out what it asks. Returns
