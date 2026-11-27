@@ -14,6 +14,9 @@ pub const DEFAULT_SHORTCUT: &str = "Ctrl+Alt+M";
 pub struct Config {
     pub client_id: String,
     pub shortcut: Option<String>,
+    /// Mute Discord while Hex dictates (`dictation.rs`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mute_while_dictating: bool,
 }
 
 pub fn path() -> Result<PathBuf, Box<dyn Error>> {
@@ -57,6 +60,13 @@ pub fn save(config: &Config) -> Result<(), Box<dyn Error>> {
         let _ = fs::remove_file(tmp);
     }
     result
+}
+
+/// Turn muting Discord while Hex dictates on or off.
+pub fn set_mute_while_dictating(on: bool) -> Result<(), Box<dyn Error>> {
+    let mut config = load()?;
+    config.mute_while_dictating = on;
+    save(&config)
 }
 
 /// Save a new shortcut (None: no shortcut) in the existing config.

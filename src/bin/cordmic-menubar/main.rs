@@ -30,7 +30,7 @@ mod macos {
     };
     use std::cell::{Cell, OnceCell, RefCell};
     use std::ptr::{self, NonNull};
-    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
     use std::sync::mpsc::{self, Receiver, Sender};
     use std::sync::{Arc, Mutex};
     use std::thread;
@@ -54,6 +54,8 @@ mod macos {
         settings: OnceCell<SettingsWindow>,
         events: Mutex<Receiver<Event>>,
         event_sender: Sender<Event>,
+        // Settings › General › Mute Discord while dictating with Hex.
+        mute_while_dictating: Arc<AtomicBool>,
     }
 
     define_class!(
@@ -174,6 +176,19 @@ mod macos {
                 }
             }
 
+            #[unsafe(method(toggleDictationMute:))]
+            fn toggle_dictation_mute(&self, _sender: &AnyObject) {
+                let Some(window) = self.ivars().settings.get() else {
+                    return;
+                };
+                let on = window.dictation_mute_requested();
+                match cordmic::config::set_mute_while_dictating(on) {
+                    Ok(()) => self.ivars().mute_while_dictating.store(on, Ordering::Relaxed),
+                    Err(err) => eprintln!("Could not save the setting: {err}"),
+                }
+                window.reload_dictation_mute();
+            }
+
             #[unsafe(method(showConfig:))]
             fn show_config(&self, _sender: &AnyObject) {
                 if let Ok(path) = cordmic::config::path() {
@@ -204,6 +219,7 @@ mod macos {
             notices: Receiver<Notice>,
             commands: Sender<Command>,
             hotkey: Option<Hotkey>,
+            mute_while_dictating: Arc<AtomicBool>,
         ) -> Retained<Self> {
             let (event_sender, events) = mpsc::channel();
             let this = Self::alloc(mtm).set_ivars(AppDelegateIvars {
@@ -219,6 +235,7 @@ mod macos {
                 settings: OnceCell::new(),
                 events: Mutex::new(events),
                 event_sender,
+                mute_while_dictating,
             });
             // SAFETY: NSObject's designated initialiser, called once on the
             // allocation whose ivars were just set.
@@ -628,6 +645,31 @@ mod macos {
         });
     }
 
+    // Follow Hex's state and tell the Discord thread when dictation starts
+    // and stops, while the setting is on.
+    fn watch_dictation(enabled: Arc<AtomicBool>, commands: Sender<Command>) {
+        let Some(mut hex) = cordmic::dictation::HexLog::new() else {
+            return;
+        };
+        thread::spawn(move || {
+            let mut reported = false;
+            loop {
+                let on = enabled.load(Ordering::Relaxed);
+                if on {
+                    hex.poll();
+                }
+                let dictating = on && hex.dictating();
+                if dictating != reported {
+                    reported = dictating;
+                    if commands.send(Command::Dictation(dictating)).is_err() {
+                        return;
+                    }
+                }
+                thread::sleep(Duration::from_millis(100));
+            }
+        });
+    }
+
     // Claim the control socket. Right after stopping Cordmic 0.1's daemon,
     // wait briefly for it to exit and release the lock.
     fn claim_socket(waiting_for_legacy: bool) -> Option<control::Server> {
@@ -703,13 +745,17 @@ mod macos {
         }
         let active_id = Arc::new(AtomicU32::new(0));
         forward_shortcut(active_id.clone(), commands.clone());
+        let mute_while_dictating = Arc::new(AtomicBool::new(
+            cordmic::config::load().is_ok_and(|config| config.mute_while_dictating),
+        ));
+        watch_dictation(mute_while_dictating.clone(), commands.clone());
         watch_for_upgrade();
         let app = NSApplication::sharedApplication(mtm);
         app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
         let hotkey = Hotkey::new(active_id)
             .map_err(|err| eprintln!("Global shortcuts are unavailable: {err}"))
             .ok();
-        let delegate = AppDelegate::new(mtm, notices, commands, hotkey);
+        let delegate = AppDelegate::new(mtm, notices, commands, hotkey, mute_while_dictating);
         app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
         app.run();
     }

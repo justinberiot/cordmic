@@ -229,6 +229,7 @@ struct Link<C> {
     watchers: Vec<UnixStream>,
     // The app's own view of the state (the menu-bar icon).
     notify: Option<Sender<Notice>>,
+    auto_mute: crate::dictation::AutoMute,
     backoff: Backoff,
     next_attempt: Instant,
     // Last logged connection failure, so retries log only when the cause changes.
@@ -243,6 +244,7 @@ impl<C: FnMut() -> Result<Session, Box<dyn Error>>> Link<C> {
             state: State::Disconnected,
             watchers: Vec::new(),
             notify: None,
+            auto_mute: crate::dictation::AutoMute::default(),
             backoff: Backoff::new(),
             next_attempt: Instant::now(),
             last_failure: None,
@@ -355,6 +357,7 @@ impl<C: FnMut() -> Result<Session, Box<dyn Error>>> Link<C> {
             return;
         }
         self.state = state;
+        self.auto_mute.observe(state);
         if let State::Connected { muted } = state {
             println!("Microphone: {}", if muted { "muted" } else { "unmuted" });
         }
@@ -424,6 +427,8 @@ pub enum Command {
     Toggle,
     /// Drop the Discord session and connect again now, with fresh credentials.
     Reconnect,
+    /// A dictation tool started or stopped recording: mute meanwhile.
+    Dictation(bool),
 }
 
 /// The bound control socket. Holding it means this process is the one Cordmic.
@@ -501,6 +506,14 @@ pub fn serve(
                 Err(err) => eprintln!("Toggle failed: {err}"),
             },
             Ok(Command::Reconnect) => link.reset(),
+            Ok(Command::Dictation(dictating)) => {
+                let state = link.state;
+                if let Some(action) = link.auto_mute.dictation(dictating, state)
+                    && let Err(err) = link.execute(action)
+                {
+                    eprintln!("Mute while dictating failed: {err}");
+                }
+            }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return Ok(()),
         }

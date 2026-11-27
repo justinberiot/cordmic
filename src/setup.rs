@@ -67,13 +67,17 @@ pub fn authorize(
     id: &str,
     secret: &str,
 ) -> Result<(Config, bool), Box<dyn Error>> {
-    let shortcut = match config::load() {
-        Ok(existing) if existing.client_id == id => existing.shortcut,
-        _ => Some(config::DEFAULT_SHORTCUT.into()),
-    };
-    let config = Config {
-        client_id: id.to_owned(),
-        shortcut,
+    // Switching Discord applications keeps the other settings.
+    let config = match config::load() {
+        Ok(existing) => Config {
+            client_id: id.to_owned(),
+            ..existing
+        },
+        Err(_) => Config {
+            client_id: id.to_owned(),
+            shortcut: Some(config::DEFAULT_SHORTCUT.into()),
+            mute_while_dictating: false,
+        },
     };
     let data = session
         .command(

@@ -62,6 +62,8 @@ pub struct SettingsWindow {
     recorder_detail: Retained<NSTextField>,
     login: Retained<NSSwitch>,
     login_detail: Retained<NSTextField>,
+    dictation_mute: Retained<NSSwitch>,
+    dictation_detail: Retained<NSTextField>,
     connection: Retained<NSTextField>,
     authorize: Retained<NSButton>,
     id_field: Retained<NSTextField>,
@@ -182,10 +184,20 @@ impl SettingsWindow {
             login.setAction(Some(sel!(toggleLogin:)));
         }
         let login_detail = widgets::detail(mtm, "");
+        let dictation_mute = NSSwitch::new(mtm);
+        // SAFETY: the delegate implements toggleDictationMute: and outlives the window.
+        unsafe {
+            dictation_mute.setTarget(Some(target));
+            dictation_mute.setAction(Some(sel!(toggleDictationMute:)));
+        }
+        let dictation_detail = widgets::detail(mtm, "");
         page.card(vec![
             Row::new("keyboard", "Toggle mute")
                 .detail(&recorder_detail)
                 .control(&recorder, 140.0, 28.0),
+            Row::new("mic.slash", "Mute Discord while dictating with Hex")
+                .detail(&dictation_detail)
+                .control(&dictation_mute, 40.0, 22.0),
             Row::new("power", "Launch at login")
                 .detail(&login_detail)
                 .control(&login, 40.0, 22.0),
@@ -258,6 +270,8 @@ impl SettingsWindow {
             recorder_detail,
             login,
             login_detail,
+            dictation_mute,
+            dictation_detail,
             connection,
             authorize,
             id_field,
@@ -311,7 +325,36 @@ impl SettingsWindow {
             );
         }
         self.reload_login(None);
+        self.reload_dictation_mute();
         self.set_connection(self.state.get());
+    }
+
+    pub fn reload_dictation_mute(&self) {
+        let configured = config::load().ok();
+        let on = configured
+            .as_ref()
+            .is_some_and(|config| config.mute_while_dictating);
+        self.dictation_mute.setState(if on {
+            NSControlStateValueOn
+        } else {
+            NSControlStateValueOff
+        });
+        self.dictation_mute.setEnabled(configured.is_some());
+        let hex_installed = std::env::var_os("HOME").is_some_and(|home| {
+            std::path::Path::new(&home)
+                .join("Library/Application Support/hex")
+                .is_dir()
+        });
+        let text = if !hex_installed {
+            "Works with Hex (anoma.ly/hex), which isn't set up on this Mac"
+        } else {
+            "Unmutes when you stop, unless you changed it meanwhile"
+        };
+        set_detail(&self.dictation_detail, text, Tone::Muted);
+    }
+
+    pub fn dictation_mute_requested(&self) -> bool {
+        self.dictation_mute.state() == NSControlStateValueOn
     }
 
     /// Show the login item's state, or an error from changing it.

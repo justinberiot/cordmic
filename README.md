@@ -66,6 +66,7 @@ Open **Settings…** (⌘,) from the menu, or open Cordmic.app again while it ru
 **General**
 
 - **Toggle mute**: the default is ⌃⌥M. Click the shortcut, then press the new keys. Shortcuts end in a letter, digit, or F1–F12 and include ⌘, ⌃ or ⌥; ⇧ is optional. Esc cancels, and ⌫ removes the shortcut. A shortcut another app already uses is refused, and the old one stays.
+- **Mute Discord while dictating with Hex**: off by default. While [Hex](https://anoma.ly/hex) records a dictation, in any of its modes (hold, toggle, or double-tap lock), Cordmic mutes Discord so the call doesn't hear you dictate, then unmutes when Hex stops. It never unmutes what it didn't mute: if you were already muted, or you unmute by hand during the dictation, your choice stays. Cordmic reads Hex's live event log (`~/Library/Application Support/hex/logs/live.ndjson`), which is internal to Hex, so a future Hex could stop being detected.
 - **Launch at login**: on after setup. Turned off, Quit stays quit until you open Cordmic again.
 - **config.toml**: **Show in Finder** reveals the file.
 
