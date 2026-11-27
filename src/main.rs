@@ -1,6 +1,8 @@
+//! `cordmic`: scripting commands for the running Cordmic app, plus `doctor`
+//! and the login-item commands. The app (`cordmic-menubar`) does the work.
 #[cfg(target_os = "macos")]
 use cordmic::launch;
-use cordmic::{auth, config, control, ipc, rpc, session};
+use cordmic::{config, control, ipc, rpc};
 use serde_json::json;
 use std::env;
 use std::error::Error;
@@ -8,26 +10,38 @@ use std::io::{self, Write};
 use std::time::Duration;
 
 fn usage() -> &'static str {
-    "Usage: cordmic doctor [--client-id ID]\n       cordmic setup [--client-id ID]\n       cordmic status\n       cordmic watch [--json]\n       cordmic daemon\n       cordmic launch install\n       cordmic launch uninstall\n       cordmic mute|unmute|toggle\nSet DISCORD_CLIENT_ID instead of --client-id if preferred."
+    "Usage: cordmic status\n       cordmic mute|unmute|toggle\n       cordmic watch [--json]\n       cordmic doctor [--client-id ID]\n       cordmic launch install|uninstall\nThese talk to the running Cordmic app; set it up from its window."
 }
 
-fn client_id(args: impl Iterator<Item = String>) -> Result<String, String> {
+fn client_id(args: impl Iterator<Item = String>) -> Result<Option<String>, Box<dyn Error>> {
     let mut args = args;
     let mut id = None;
     while let Some(arg) = args.next() {
         if arg != "--client-id" || id.is_some() {
             return Err(usage().into());
         }
-        id = Some(
-            args.next()
-                .ok_or_else(|| "--client-id requires an ID".to_string())?,
-        );
+        id = Some(args.next().ok_or("--client-id requires an ID")?);
     }
     let id = id
-        .or_else(|| env::var("DISCORD_CLIENT_ID").ok())
-        .ok_or_else(|| format!("missing Client ID\n{}", usage()))?;
-    config::validate_id(&id).map_err(|err| err.to_string())?;
+        .or_else(|| {
+            env::var("DISCORD_CLIENT_ID")
+                .ok()
+                .filter(|id| !id.is_empty())
+        })
+        .or_else(|| config::load().ok().map(|config| config.client_id));
+    if let Some(ref id) = id {
+        config::validate_id(id)?;
+    }
     Ok(id)
+}
+fn require_client_id(id: Option<String>) -> Result<String, Box<dyn Error>> {
+    id.ok_or_else(|| {
+        format!(
+            "missing Client ID: set up Cordmic (open Cordmic.app) or pass --client-id\n{}",
+            usage()
+        )
+        .into()
+    })
 }
 
 fn doctor(id: &str) -> Result<(), Box<dyn Error>> {
@@ -78,125 +92,61 @@ fn doctor(id: &str) -> Result<(), Box<dyn Error>> {
     .into())
 }
 
-fn setup(id: &str) -> Result<(), Box<dyn Error>> {
-    let shortcut = match config::load() {
-        Ok(existing) if existing.client_id == id => existing.shortcut,
-        _ => Some(config::DEFAULT_SHORTCUT.into()),
-    };
-    let config = config::Config {
-        client_id: id.to_owned(),
-        shortcut,
-    };
-    println!("Enter the Client Secret for this application (input hidden):");
-    let secret = rpassword::read_password()?;
-    if secret.is_empty() {
-        return Err("Client Secret cannot be empty".into());
-    }
-    let mut session = session::Session::connect(id)?;
-    println!("Approve the Discord authorization prompt (rpc, rpc.voice.read, rpc.voice.write).");
-    let data = session.command(
-        "AUTHORIZE",
-        json!({"client_id": id, "scopes": ["rpc", "rpc.voice.read", "rpc.voice.write"]}),
-        Duration::from_secs(120),
-    )?;
-    let code = data["code"]
-        .as_str()
-        .ok_or("AUTHORIZE response has no code")?;
-    let tokens = auth::exchange_code(&config, &secret, code)?;
-    session.command(
-        "AUTHENTICATE",
-        json!({"access_token": tokens.access_token}),
-        Duration::from_secs(5),
-    )?;
-    let settings = session.command("GET_VOICE_SETTINGS", json!({}), Duration::from_secs(5))?;
-    let muted = mute_state(&settings)?;
-    auth::store_secret(id, &secret)?;
-    auth::store_tokens(id, &tokens)?;
-    config::save(&config)?;
-    println!(
-        "Setup complete. Client ID and shortcut saved in config; secret and tokens saved in Keychain."
-    );
-    println!("Microphone: {}", if muted { "muted" } else { "unmuted" });
-    Ok(())
-}
-
-fn mute_state(settings: &serde_json::Value) -> Result<bool, Box<dyn Error>> {
-    Ok(settings["mute"]
-        .as_bool()
-        .ok_or("Discord voice settings have no mute flag")?)
-}
-
-fn authenticated_session(config: &config::Config) -> Result<session::Session, Box<dyn Error>> {
-    // When launchd starts before Discord, avoid touching Keychain on each retry.
-    let mut session = session::Session::connect(&config.client_id)?;
-    let mut tokens = auth::load_tokens(&config.client_id)?;
-    let authentication = session.command(
-        "AUTHENTICATE",
-        json!({"access_token": tokens.access_token}),
-        Duration::from_secs(5),
-    );
-    if let Err(err) = authentication {
-        if !err.to_string().starts_with("Discord rejected AUTHENTICATE") {
-            return Err(err);
-        }
-        tokens = auth::refresh(&config, &tokens)
-            .map_err(|_| "could not refresh OAuth token; run `cordmic setup` again")?;
-        auth::store_tokens(&config.client_id, &tokens)?;
-        session.command(
-            "AUTHENTICATE",
-            json!({"access_token": tokens.access_token}),
-            Duration::from_secs(5),
-        )?;
-    }
-    Ok(session)
-}
-
 fn watch(json_output: bool) -> Result<(), Box<dyn Error>> {
-    control::watch(|muted| {
-        if json_output {
-            println!("{}", json!({"muted": muted}));
-        } else {
-            println!("Microphone: {}", if muted { "muted" } else { "unmuted" });
+    control::watch(|state| {
+        match (state, json_output) {
+            (control::State::Connected { muted }, true) => println!("{}", json!({"muted": muted})),
+            (control::State::Connected { muted }, false) => {
+                println!("Microphone: {}", if muted { "muted" } else { "unmuted" })
+            }
+            (control::State::Disconnected, true) => println!("{}", json!({"connected": false})),
+            (control::State::Disconnected, false) => println!("Discord: disconnected"),
         }
         let _ = io::stdout().flush();
     })
 }
-
 fn print_control(action: control::Action) -> Result<(), Box<dyn Error>> {
-    let muted = control::client(action)?;
-    println!("Microphone: {}", if muted { "muted" } else { "unmuted" });
+    match control::client(action)? {
+        control::State::Connected { muted } => {
+            println!("Microphone: {}", if muted { "muted" } else { "unmuted" });
+            Ok(())
+        }
+        control::State::Disconnected => {
+            Err("Discord is not connected; Cordmic reconnects when Discord is running".into())
+        }
+    }
+}
+
+// Cordmic 0.1's LaunchAgent ran `cordmic daemon`. After an upgrade it restarts
+// on this build: remove that agent (which stops this process) and leave the
+// work to the app, instead of failing and being restarted every 15 seconds.
+#[cfg(target_os = "macos")]
+fn legacy_daemon() -> Result<(), Box<dyn Error>> {
+    launch::remove_legacy_daemon()?;
     Ok(())
 }
 
 fn run() -> Result<(), Box<dyn Error>> {
     let mut args = env::args().skip(1);
     match args.next().as_deref() {
-        Some("doctor") => doctor(&client_id(args)?),
-        Some("setup") => setup(&client_id(args)?),
         Some("status") if args.next().is_none() => print_control(control::Action::Status),
         Some("mute") if args.next().is_none() => print_control(control::Action::Mute),
         Some("unmute") if args.next().is_none() => print_control(control::Action::Unmute),
         Some("toggle") if args.next().is_none() => print_control(control::Action::Toggle),
-        Some("daemon") if args.next().is_none() => {
-            let config = config::load()?;
-            #[cfg(not(target_os = "macos"))]
-            if config.shortcut.is_some() {
-                return Err("global shortcuts are supported only on macOS".into());
-            }
-            let session = authenticated_session(&config)?;
-            control::daemon(session, config.shortcut.as_deref())
-        }
+        Some("watch") => match args.next().as_deref() {
+            None => watch(false),
+            Some("--json") if args.next().is_none() => watch(true),
+            _ => Err(usage().into()),
+        },
+        Some("doctor") => doctor(&require_client_id(client_id(args)?)?),
         #[cfg(target_os = "macos")]
         Some("launch") => match args.next().as_deref() {
             Some("install") if args.next().is_none() => launch::install(),
             Some("uninstall") if args.next().is_none() => launch::uninstall(),
             _ => Err(usage().into()),
         },
-        Some("watch") => match args.next().as_deref() {
-            None => watch(false),
-            Some("--json") if args.next().is_none() => watch(true),
-            _ => Err(usage().into()),
-        },
+        #[cfg(target_os = "macos")]
+        Some("daemon") if args.next().is_none() => legacy_daemon(),
         _ => Err(usage().into()),
     }
 }

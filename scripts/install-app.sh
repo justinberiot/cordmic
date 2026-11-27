@@ -12,6 +12,7 @@ if [ -e "$DEST" ]; then
         printf 'Error: refusing to replace non-cordmic app at %s.\n' "$DEST" >&2
         exit 1
     fi
+    # Stop the installed Cordmic (and Cordmic 0.1's separate daemon) first.
     if [ -f "$HOME/Library/LaunchAgents/local.cordmic.daemon.plist" ] || \
        [ -f "$HOME/Library/LaunchAgents/local.cordmic.menubar.plist" ]; then
         "$DEST/Contents/MacOS/cordmic" launch uninstall
@@ -20,6 +21,14 @@ if [ -e "$DEST" ]; then
 fi
 mkdir -p "$(dirname -- "$DEST")"
 ditto "$SOURCE" "$DEST"
+CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/cordmic/config.toml"
+if [ ! -f "$CONFIG" ]; then
+    # First install: the app's setup window authorizes Discord and starts
+    # Cordmic at login.
+    printf 'Installed %s\nOpening Cordmic to finish setup.\n' "$DEST"
+    open "$DEST"
+    exit 0
+fi
 if ! "$DEST/Contents/MacOS/cordmic" launch install; then
     rm -rf "$DEST"
     exit 1

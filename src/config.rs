@@ -27,7 +27,7 @@ pub fn path() -> Result<PathBuf, Box<dyn Error>> {
 pub fn load() -> Result<Config, Box<dyn Error>> {
     let config: Config = toml::from_str(
         &fs::read_to_string(path()?)
-            .map_err(|err| format!("could not read config (run `cordmic setup` first): {err}"))?,
+            .map_err(|err| format!("Cordmic is not set up (open Cordmic.app): {err}"))?,
     )?;
     validate_id(&config.client_id)?;
     #[cfg(target_os = "macos")]
@@ -39,7 +39,7 @@ pub fn load() -> Result<Config, Box<dyn Error>> {
 
 pub fn save(config: &Config) -> Result<(), Box<dyn Error>> {
     let path = path()?;
-    fs::create_dir_all(path.parent().unwrap())?;
+    fs::create_dir_all(path.parent().ok_or("config path has no parent directory")?)?;
     // A new temporary file avoids exposing partially written config to another invocation.
     let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
     let result = (|| -> Result<(), Box<dyn Error>> {

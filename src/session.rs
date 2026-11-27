@@ -2,7 +2,6 @@ use crate::{ipc, rpc};
 use serde_json::{Value, json};
 use std::error::Error;
 use std::io;
-use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
@@ -32,52 +31,43 @@ impl Session {
         Ok(session)
     }
 
+    #[cfg(test)]
+    pub(crate) fn from_stream(stream: UnixStream) -> Self {
+        Self {
+            stream,
+            next_nonce: 0,
+        }
+    }
+
+    // Peek at one byte without blocking or consuming it: Ok(0) means Discord
+    // closed the socket; a WouldBlock error means it is open and idle.
+    fn peek(&self) -> io::Result<usize> {
+        let mut byte = [0u8];
+        let (count, _) = rustix::net::recv(
+            &self.stream,
+            &mut byte,
+            rustix::net::RecvFlags::PEEK | rustix::net::RecvFlags::DONTWAIT,
+        )?;
+        Ok(count)
+    }
+
     // MSG_PEEK leaves RPC frames untouched while detecting a closed idle socket.
     pub fn is_connected(&self) -> io::Result<bool> {
-        let mut byte = [0u8];
-        let count = unsafe {
-            libc::recv(
-                self.stream.as_raw_fd(),
-                byte.as_mut_ptr().cast(),
-                byte.len(),
-                libc::MSG_PEEK | libc::MSG_DONTWAIT,
-            )
-        };
-        if count > 0 {
-            return Ok(true);
-        }
-        if count == 0 {
-            return Ok(false);
-        }
-        let err = io::Error::last_os_error();
-        if err.kind() == io::ErrorKind::WouldBlock {
-            Ok(true)
-        } else {
-            Err(err)
+        match self.peek() {
+            Ok(count) => Ok(count > 0),
+            Err(err) if err.kind() == io::ErrorKind::WouldBlock => Ok(true),
+            Err(err) => Err(err),
         }
     }
 
     // Consume one queued dispatch without waiting for the next Discord change.
-    // Other events are ignored; errors and a closed socket terminate the daemon.
+    // Other events are ignored; errors and a closed socket end the session.
     pub fn poll_voice_settings_update(&mut self) -> Result<bool, Box<dyn Error>> {
-        let mut byte = [0u8];
-        let count = unsafe {
-            libc::recv(
-                self.stream.as_raw_fd(),
-                byte.as_mut_ptr().cast(),
-                1,
-                libc::MSG_PEEK | libc::MSG_DONTWAIT,
-            )
-        };
-        if count == 0 {
-            return Err("Discord disconnected".into());
-        }
-        if count < 0 {
-            let err = io::Error::last_os_error();
-            if err.kind() == io::ErrorKind::WouldBlock {
-                return Ok(false);
-            }
-            return Err(err.into());
+        match self.peek() {
+            Ok(0) => return Err("Discord disconnected".into()),
+            Ok(_) => {}
+            Err(err) if err.kind() == io::ErrorKind::WouldBlock => return Ok(false),
+            Err(err) => return Err(err.into()),
         }
         let response = rpc::read_message(&mut self.stream)?;
         if response.opcode != rpc::FRAME || response.body["evt"] == "ERROR" {

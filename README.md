@@ -4,135 +4,73 @@ Cordmic is a macOS menu-bar app and CLI for reading and changing Discord's actua
 
 - a native menu-bar indicator for muted, unmuted, and disconnected states;
 - a global mute shortcut;
-- a background daemon that reconnects through `launchd` after Discord restarts;
+- a connection to Discord that waits for it to start and reconnects after it restarts;
 - CLI commands for scripts and other integrations.
 
 > [!IMPORTANT]
-> Cordmic is currently a source install for developers and early testers. It does not yet have first-launch onboarding or a signed downloadable release. You must create your own Discord Developer application and run the terminal setup once before installing the app bundle.
+> Cordmic is a source install for developers and early testers; there is no signed downloadable release. Discord only lets an application's owner and testers control voice settings, so you create your own Discord application during setup.
 
-## Install from source
+## Install
 
-### Requirements
+You need macOS 11 or newer and Discord Desktop.
 
-- macOS 11 or newer
-- Discord Desktop
-- Rust and Cargo
-- Xcode Command Line Tools
-- a local checkout of this repository
+### With Homebrew
 
-Discord restricts the `rpc`, `rpc.voice.read`, and `rpc.voice.write` scopes to approved applications and their testers. Your Discord account must be allowed to test the application you create.
-
-### 1. Create a Discord application
-
-1. Open the [Discord Developer Portal](https://discord.com/developers/applications).
-2. Create an application or select an existing one.
-3. Open its **OAuth2** settings.
-4. Add this redirect URI exactly:
-
-   ```text
-   http://127.0.0.1/callback
-   ```
-
-5. Copy the application's numeric **Application ID**. Cordmic calls this the Client ID.
-6. Copy or reset the **Client Secret**. Do not commit or paste it into the shell.
-7. If the application has a tester list, ensure your Discord account is included.
-
-### 2. Check the Discord connection
-
-Start Discord Desktop, open a terminal in this repository, and run:
+From the private tap ([justinberiot/homebrew-tap](https://github.com/justinberiot/homebrew-tap)), which builds Cordmic from source:
 
 ```sh
-cd /path/to/cordmic
-export DISCORD_CLIENT_ID='YOUR_NUMERIC_APPLICATION_ID'
-cargo run --bin cordmic -- doctor
+brew tap justinberiot/tap git@github.com:justinberiot/homebrew-tap.git
+brew install cordmic
+ln -sfn "$(brew --prefix)/opt/cordmic/Cordmic.app" ~/Applications/Cordmic.app
 ```
 
-A successful check ends with:
+The last line makes `Cordmic.app` visible to Finder and Spotlight. After `brew upgrade cordmic`, the running app restarts on the new build by itself within a few seconds.
 
-```text
-Handshake: READY
-```
+### From source
 
-This check does not use the Client Secret or request account authorization.
-
-### 3. Authorize Cordmic
-
-Run:
+With Rust, Cargo, and the Xcode Command Line Tools installed, run this from a checkout:
 
 ```sh
-cargo run --bin cordmic -- setup
+./scripts/install-app.sh
 ```
 
-1. Paste the Client Secret at the hidden prompt and press Return.
-2. Approve the authorization request shown by Discord.
-3. Wait for `Setup complete` and the current microphone state.
+It builds both release binaries, creates an ad-hoc signed `Cordmic.app`, and copies it to `~/Applications/Cordmic.app`. Run the same command after pulling changes; it upgrades the existing installation.
+
+## Set up
+
+Open Cordmic from `~/Applications`; the install script opens it for you the first time. Until Cordmic is set up, it shows a setup window:
+
+1. **Open Developer Portal** and create an application.
+2. Under **OAuth2 › Redirects**, add `http://127.0.0.1/callback` (**Copy Redirect URL** puts it on the clipboard) and save.
+3. Paste the **Application ID** and **Client Secret** into the window and click **Connect**.
+4. Approve Cordmic in the Discord window.
+
+Cordmic then connects, starts at each login, and confirms with "Cordmic is ready". macOS may ask whether Cordmic can access its Keychain items; choose **Always Allow**.
+
+To authorize again or switch to a different Discord application, choose **Set Up Cordmic…** from the menu.
 
 Setup stores:
 
 | Data | Location |
 | --- | --- |
-| Client ID and shortcut | `~/.config/cordmic/config.toml` |
+| Application ID and shortcut | `~/.config/cordmic/config.toml` |
 | Client Secret | macOS Keychain |
 | OAuth access and refresh tokens | macOS Keychain |
 
-`$XDG_CONFIG_HOME/cordmic/config.toml` is used instead when `XDG_CONFIG_HOME` is set.
+`$XDG_CONFIG_HOME/cordmic/config.toml` is used instead when `XDG_CONFIG_HOME` is set. The config file holds no secrets, so it can live in your dotfiles.
 
-### 4. Choose the shortcut
+### Change the shortcut
 
-Setup creates:
+The default shortcut is `Ctrl+Alt+M`:
 
 ```toml
 client_id = "YOUR_NUMERIC_APPLICATION_ID"
 shortcut = "Ctrl+Alt+M"
 ```
 
-Edit the file before or after installation to change the shortcut. Supported shortcuts end in a letter, digit, or F1–F12 and include Ctrl, Alt/Option, or Cmd; Shift is optional.
+Supported shortcuts end in a letter, digit, or F1–F12 and include Ctrl, Alt/Option, or Cmd; Shift is optional, for example `shortcut = "Cmd+Shift+F12"`. Remove the line to disable the shortcut. Quit and reopen Cordmic after editing the file. The menu shows the active shortcut, or that it is unavailable.
 
-Examples:
-
-```toml
-shortcut = "Cmd+Shift+F12"
-```
-
-Remove the `shortcut` line to disable the global shortcut. Restart the installed daemon after changing the file:
-
-```sh
-launchctl kickstart -k "gui/$(id -u)/local.cordmic.daemon"
-```
-
-### 5. Build and install the app
-
-Run:
-
-```sh
-./scripts/install-app.sh
-```
-
-The installer:
-
-1. builds both release binaries;
-2. creates and ad-hoc signs `Cordmic.app`;
-3. copies it to `~/Applications/Cordmic.app`;
-4. installs the daemon and menu-bar LaunchAgents;
-5. starts both components.
-
-macOS may ask whether the newly built executable can access Keychain credentials. Approve the request. When installation succeeds, the Cordmic waveform appears in the menu bar.
-
-The installer safely upgrades an existing Cordmic installation. Run the same command after pulling new source changes.
-
-### 6. Verify the installation
-
-Use the CLI contained in the installed app:
-
-```sh
-CORDMIC="$HOME/Applications/Cordmic.app/Contents/MacOS/cordmic"
-"$CORDMIC" status
-"$CORDMIC" toggle
-```
-
-The menu-bar icon and Discord should reflect the resulting state.
-
-## Using the menu-bar app
+## Using Cordmic
 
 The icon shows:
 
@@ -142,30 +80,25 @@ The icon shows:
 
 Open the menu to:
 
-- see the current Discord microphone state;
+- see the current Discord microphone state and the shortcut;
 - mute or unmute;
+- set up Cordmic again (**Set Up Cordmic…**);
 - open `config.toml`;
-- quit the menu process.
+- quit Cordmic.
 
-Quitting the menu does not uninstall Cordmic. The menu starts again at the next login. The daemon continues running separately.
+**Quit Cordmic** stops everything, including the shortcut and the `cordmic` command. Open Cordmic.app to start it again; it also starts at the next login. If Cordmic crashes, it restarts by itself.
 
-## CLI commands
+## Scripting
 
-Set a convenient path for the installed CLI:
-
-```sh
-CORDMIC="$HOME/Applications/Cordmic.app/Contents/MacOS/cordmic"
-```
-
-Then use:
+The `cordmic` command controls the running app, for shell aliases, Raycast, Shortcuts, or a Stream Deck. Homebrew puts it on your `PATH`; otherwise it is `~/Applications/Cordmic.app/Contents/MacOS/cordmic`.
 
 ```sh
-"$CORDMIC" status
-"$CORDMIC" mute
-"$CORDMIC" unmute
-"$CORDMIC" toggle
-"$CORDMIC" watch
-"$CORDMIC" watch --json
+cordmic status        # Microphone: muted
+cordmic mute
+cordmic unmute
+cordmic toggle
+cordmic watch         # print each change
+cordmic watch --json
 ```
 
 `watch --json` produces newline-delimited state changes for integrations:
@@ -173,27 +106,23 @@ Then use:
 ```json
 {"muted":true}
 {"muted":false}
+{"connected":false}
 ```
+
+`{"connected":false}` means Cordmic is running but Discord is not connected. While Discord is disconnected, `status`, `mute`, `unmute`, and `toggle` exit with an error.
 
 ## Update
 
-From the repository checkout:
-
-```sh
-git pull
-./scripts/install-app.sh
-```
-
-The installer verifies that an existing destination is Cordmic, stops the old LaunchAgents, replaces the app, and starts the updated components. Config and Keychain credentials are preserved.
+With Homebrew, run `brew upgrade cordmic`. From source, run `git pull` and `./scripts/install-app.sh` again. The running app restarts on the new build by itself within a few seconds. Config and Keychain credentials are preserved.
 
 ## Uninstall
 
-Stop and remove both LaunchAgents, then delete the app:
+Stop Cordmic and remove its login items first, then delete the app:
 
 ```sh
-CORDMIC="$HOME/Applications/Cordmic.app/Contents/MacOS/cordmic"
-"$CORDMIC" launch uninstall
-rm -rf "$HOME/Applications/Cordmic.app"
+cordmic launch uninstall
+brew uninstall cordmic && rm ~/Applications/Cordmic.app   # Homebrew
+rm -rf ~/Applications/Cordmic.app                          # from source
 ```
 
 To remove all remaining user data as well:
@@ -209,44 +138,45 @@ The Client Secret and OAuth tokens are separate Keychain items and are not delet
 
 ### The menu shows disconnected
 
-Confirm that Discord Desktop is running, then inspect the daemon:
+Confirm that Discord Desktop is running, then ask Cordmic:
 
 ```sh
-CORDMIC="$HOME/Applications/Cordmic.app/Contents/MacOS/cordmic"
-"$CORDMIC" status
+cordmic status
+cordmic doctor   # checks the connection to Discord itself
 ```
 
 Logs are stored at:
 
 ```text
-~/Library/Application Support/cordmic/run/daemon.log
-~/Library/Application Support/cordmic/run/menubar.log
+~/Library/Application Support/cordmic/run/cordmic.log
 ```
 
-The daemon exits when Discord disconnects; `launchd` retries it automatically. The menu reconnects automatically when the daemon returns.
+While Discord is closed, Cordmic keeps running and retries the connection, starting after 2 seconds and backing off to once a minute. `status`, `mute`, `unmute`, and `toggle` report that Discord is not connected, and the menu shows the disconnected state until Discord starts. Each change of state is logged once, not every retry. If the menu stays disconnected while Discord is running, check `cordmic.log` for the reason, for example an authentication failure.
 
 ### Setup says the application is unauthorized
 
 Verify that:
 
-- the Client ID belongs to the intended Discord application;
+- the Application ID belongs to the intended Discord application;
 - your Discord account is an allowed tester;
 - the redirect URI matches `http://127.0.0.1/callback` exactly;
 - the application can request the RPC voice scopes.
 
 ### Authentication stops working
 
-Run setup again, then reinstall if the app binary changed:
+Choose **Set Up Cordmic…** from the menu. Setup authorizes Cordmic again and reconnects.
+
+### Cordmic does not start at login
+
+Reinstall its login items:
 
 ```sh
-export DISCORD_CLIENT_ID='YOUR_NUMERIC_APPLICATION_ID'
-cargo run --bin cordmic -- setup
-./scripts/install-app.sh
+cordmic launch install
 ```
 
 ### The shortcut does not register
 
-Another application may own it. Choose a different combination in `~/.config/cordmic/config.toml`, then update the installation or restart the daemon.
+Another application may own it. Choose a different combination in `~/.config/cordmic/config.toml`, then quit and reopen Cordmic.
 
 Ordinary Cordmic shortcuts use the macOS hotkey API and should not require Accessibility or Input Monitoring permission.
 
@@ -254,30 +184,17 @@ Ordinary Cordmic shortcuts use the macOS hotkey API and should not require Acces
 
 ### Run without installing
 
-In one terminal:
-
-```sh
-export DISCORD_CLIENT_ID='YOUR_NUMERIC_APPLICATION_ID'
-cargo run --bin cordmic -- doctor
-cargo run --bin cordmic -- setup
-cargo run --bin cordmic -- daemon
-```
-
-In another terminal:
-
-```sh
-cargo run --bin cordmic -- status
-cargo run --bin cordmic -- toggle
-cargo run --bin cordmic -- watch
-```
-
-Run the native menu against the foreground daemon with:
+Quit the installed Cordmic first: only one copy runs at a time, and a second one quits at once. Then start the app; it shows the setup window until Cordmic is set up, and development builds do not install a login item:
 
 ```sh
 cargo run --bin cordmic-menubar
 ```
 
-Stop the foreground components with Ctrl-C. Do not run a foreground daemon while the installed LaunchAgent daemon is active.
+In another terminal, try the CLI:
+
+```sh
+cargo run --bin cordmic -- toggle
+```
 
 ### Build artifacts
 
@@ -305,48 +222,25 @@ Cordmic.app/
         └── cordmic-menubar
 ```
 
-### Tests
+### Checks
 
 ```sh
-cargo test
+scripts/check   # formatting, Clippy with warnings as errors, and every test
 ```
+
+`AGENTS.md` holds the engineering rules (crash safety, `unsafe`, security and compatibility invariants) for contributors and coding agents.
 
 ## How it works
 
-The daemon owns one authenticated Discord local RPC session. It subscribes to `VOICE_SETTINGS_UPDATE` and serves local clients through a user-only Unix socket:
+Cordmic is one process, `cordmic-menubar`, the executable of `Cordmic.app`:
 
-```text
-~/Library/Application Support/cordmic/run/control.sock
-```
+- the main thread runs the status item, the setup window, and the global shortcut;
+- the `discord` thread owns one authenticated Discord local RPC session, subscribed to `VOICE_SETTINGS_UPDATE`, and serves the `cordmic` command through a user-only Unix socket:
 
-The run directory uses mode `0700`; the socket and lock files use mode `0600`. `status`, mute commands, the shortcut, the menu app, and watchers all share the daemon's Discord session. A stale socket is replaced when the daemon starts.
+  ```text
+  ~/Library/Application Support/cordmic/run/control.sock
+  ```
 
-The installed app contains two executables managed by separate per-user LaunchAgents:
+The run directory uses mode `0700`; the socket and lock files use mode `0600`. The lock keeps one Cordmic per user. When Discord is unavailable, Cordmic keeps serving the socket, reports a disconnected state, and reconnects with backoff (2 seconds, doubling to 60).
 
-- `cordmic daemon` owns Discord RPC, the global shortcut, and the control socket;
-- `cordmic-menubar` watches state and sends toggle commands through that socket.
-
-The daemon is restarted after failure or a Discord disconnect. The menu remains responsive while disconnected and reconnects every two seconds.
-
-## Optional SketchyBar adapter
-
-The native menu is the default UI. `scripts/sketchybar-cordmic.sh` remains available for users who want the state in SketchyBar.
-
-```sh
-CORDMIC="$HOME/Applications/Cordmic.app/Contents/MacOS/cordmic"
-ADAPTER="/absolute/path/to/cordmic/scripts/sketchybar-cordmic.sh"
-
-sketchybar --add item cordmic right \
-  --set cordmic icon='○' label='Discord disconnected' \
-  click_script="'$ADAPTER' click '$CORDMIC'"
-
-case "$("$CORDMIC" status 2>/dev/null)" in
-  'Microphone: muted') sketchybar --set cordmic icon='●' label='Muted' ;;
-  'Microphone: unmuted') sketchybar --set cordmic icon='○' label='Unmuted' ;;
-esac
-
-/usr/bin/lockf -k -t 0 "$HOME/Library/Application Support/cordmic/run/sketchybar.lock" \
-  "$ADAPTER" watch cordmic "$CORDMIC" >/dev/null 2>&1 &
-```
-
-`lockf` keeps one adapter watcher across SketchyBar reloads. The adapter reconnects every two seconds and uses `cordmic toggle` for clicks. It requires the `sketchybar` CLI on `PATH` but adds no build-time dependency to Cordmic.
+One per-user LaunchAgent, `local.cordmic.menubar`, starts Cordmic at login and restarts it after a crash, but not after Quit. Upgrading from Cordmic 0.1 removes its separate `local.cordmic.daemon` agent automatically.

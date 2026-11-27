@@ -3,25 +3,10 @@ use global_hotkey::{
     hotkey::{HotKey, Modifiers},
 };
 use std::error::Error;
-use std::ffi::c_void;
-use std::ptr;
 
-// global-hotkey registers with Carbon's application event target. A bare
-// CFRunLoop does not dequeue and dispatch Carbon events for a CLI process.
-#[link(name = "Carbon", kind = "framework")]
-unsafe extern "C" {
-    fn ReceiveNextEvent(
-        count: u32,
-        types: *const c_void,
-        timeout: f64,
-        pull: u8,
-        event: *mut *mut c_void,
-    ) -> i32;
-    fn GetEventDispatcherTarget() -> *mut c_void;
-    fn SendEventToEventTarget(event: *mut c_void, target: *mut c_void) -> i32;
-    fn ReleaseEvent(event: *mut c_void);
-}
-
+/// A registered global shortcut. Carbon delivers its presses through the
+/// application's event loop, so register it on the main thread of a running
+/// NSApplication. It stays registered until dropped.
 pub struct Shortcut {
     _manager: GlobalHotKeyManager,
     id: u32,
@@ -54,12 +39,18 @@ pub fn parse(spec: &str) -> Result<HotKey, Box<dyn Error>> {
     Ok(hotkey)
 }
 
+impl std::fmt::Debug for Shortcut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Shortcut").field("id", &self.id).finish()
+    }
+}
+
 impl Shortcut {
     pub fn register(spec: &str) -> Result<Self, Box<dyn Error>> {
         let hotkey = parse(spec)?;
         let manager = GlobalHotKeyManager::new()?;
         manager.register(hotkey).map_err(|err| {
-            format!("could not register hotkey {spec} (perhaps another app uses it): {err}")
+            format!("could not register shortcut {spec} (perhaps another app uses it): {err}")
         })?;
         Ok(Self {
             _manager: manager,
@@ -67,35 +58,19 @@ impl Shortcut {
         })
     }
 
-    pub fn pressed(&self) -> bool {
-        let mut pressed = false;
-        while let Ok(event) = GlobalHotKeyEvent::receiver().try_recv() {
-            if event.id == self.id && event.state == HotKeyState::Pressed {
-                pressed = true;
-            }
-        }
-        pressed
+    pub fn id(&self) -> u32 {
+        self.id
     }
+}
 
-    pub fn pump(&self) -> Result<(), Box<dyn Error>> {
-        let mut event = ptr::null_mut();
-        // Carbon's ReceiveNextEvent waits up to 50 ms, leaving time to serve
-        // local control requests on the same thread.
-        let status = unsafe { ReceiveNextEvent(0, ptr::null(), 0.05, 1, &mut event) };
-        match status {
-            0 => {
-                let dispatch = unsafe { SendEventToEventTarget(event, GetEventDispatcherTarget()) };
-                unsafe { ReleaseEvent(event) };
-                // -9874 = eventNotHandledErr; unrelated events need no handler.
-                if dispatch != 0 && dispatch != -9874 {
-                    return Err(format!("Carbon event dispatch failed ({dispatch})").into());
-                }
-            }
-            // -9875 = eventLoopTimedOutErr; no events this interval.
-            -9875 => {}
-            other => return Err(format!("Carbon event receive failed ({other})").into()),
+/// Block until the next press of any registered shortcut; returns its ID.
+/// None once the event channel closes.
+pub fn next_press() -> Option<u32> {
+    loop {
+        let event = GlobalHotKeyEvent::receiver().recv().ok()?;
+        if event.state == HotKeyState::Pressed {
+            return Some(event.id);
         }
-        Ok(())
     }
 }
 

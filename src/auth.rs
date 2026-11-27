@@ -33,7 +33,7 @@ pub fn store_tokens(id: &str, tokens: &Tokens) -> Result<(), Box<dyn Error>> {
 pub fn load_tokens(id: &str) -> Result<Tokens, Box<dyn Error>> {
     let json = entry(id, "tokens")?
         .get_password()
-        .map_err(|_| "no OAuth tokens in Keychain; run `cordmic setup`")?;
+        .map_err(|_| "no OAuth tokens in Keychain; choose Set Up Cordmic… in the menu")?;
     Ok(serde_json::from_str(&json)?)
 }
 
@@ -41,7 +41,7 @@ pub fn load_tokens(id: &str) -> Result<Tokens, Box<dyn Error>> {
 fn load_secret(id: &str) -> Result<String, Box<dyn Error>> {
     Ok(entry(id, "client-secret")?
         .get_password()
-        .map_err(|_| "no Client Secret in Keychain; run `cordmic setup`")?)
+        .map_err(|_| "no Client Secret in Keychain; choose Set Up Cordmic… in the menu")?)
 }
 
 // Keep token responses and credentials out of error output, including HTTP error bodies.

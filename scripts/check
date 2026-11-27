@@ -1,0 +1,8 @@
+#!/bin/sh
+# The one gate, locally and in CI: formatting, Clippy with warnings as errors,
+# and every test. Cordmic is macOS-only, so run it on a Mac.
+set -eu
+cd "$(dirname "$0")/.."
+cargo fmt --all --check
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --all-targets --locked

@@ -2,18 +2,39 @@
 name = "cordmic"
 version = "0.1.0"
 edition = "2024"
+# File::try_lock needs 1.89.
+rust-version = "1.89"
 
 [dependencies]
+# Control socket and Discord RPC messages.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.151"
+# config.toml.
 toml = "0.9"
+# OAuth token exchange and refresh with Discord's HTTP API.
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
-rpassword = "7"
-libc = "0.2"
+# Safe wrappers for the few system calls std lacks: geteuid, non-blocking
+# MSG_PEEK recv, and dup/dup2 of stdout.
+rustix = { version = "1.1", features = ["net", "process", "stdio", "std"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# Client Secret and OAuth tokens in the login Keychain.
 keyring = { version = "3.6", default-features = false, features = ["apple-native"] }
+# Carbon global shortcut registration; still fires during Secure Input.
 global-hotkey = "0.8"
+# Menu-bar app and setup window (AppKit).
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", features = ["NSDate", "NSNotification", "NSObject", "NSString", "NSTimer"] }
-objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSButton", "NSControl", "NSImage", "NSMenu", "NSMenuItem", "NSResponder", "NSStatusBar", "NSStatusBarButton", "NSStatusItem"] }
+objc2-foundation = { version = "0.3", features = ["NSDate", "NSGeometry", "NSNotification", "NSObject", "NSString", "NSTimer"] }
+objc2-app-kit = { version = "0.3", features = ["NSAlert", "NSApplication", "NSButton", "NSColor", "NSControl", "NSFont", "NSGraphics", "NSImage", "NSMenu", "NSMenuItem", "NSPasteboard", "NSResponder", "NSSecureTextField", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSText", "NSTextField", "NSView", "NSWindow"] }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+
+[lints.clippy]
+dbg_macro = "deny"
+todo = "warn"
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+undocumented_unsafe_blocks = "deny"

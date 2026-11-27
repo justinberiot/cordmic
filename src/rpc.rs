@@ -27,8 +27,9 @@ pub fn write_message(mut writer: impl Write, opcode: i32, body: &Value) -> io::R
 pub fn read_message(mut reader: impl Read) -> io::Result<Message> {
     let mut header = [0_u8; 8];
     reader.read_exact(&mut header)?;
-    let opcode = i32::from_le_bytes(header[..4].try_into().unwrap());
-    let length = i32::from_le_bytes(header[4..].try_into().unwrap());
+    let [o0, o1, o2, o3, l0, l1, l2, l3] = header;
+    let opcode = i32::from_le_bytes([o0, o1, o2, o3]);
+    let length = i32::from_le_bytes([l0, l1, l2, l3]);
     if length < 0 || length as usize > MAX_PAYLOAD {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
