@@ -657,28 +657,6 @@ mod macos {
         });
     }
 
-    // Claim the control socket. Right after stopping Cordmic 0.1's daemon,
-    // wait briefly for it to exit and release the lock.
-    fn claim_socket(waiting_for_legacy: bool) -> Option<control::Server> {
-        let deadline = Instant::now()
-            + if waiting_for_legacy {
-                Duration::from_secs(3)
-            } else {
-                Duration::ZERO
-            };
-        loop {
-            match control::bind() {
-                Ok(Some(server)) => return Some(server),
-                Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(200)),
-                Ok(None) => return None,
-                Err(err) => {
-                    eprintln!("Error: {err}");
-                    std::process::exit(1);
-                }
-            }
-        }
-    }
-
     // Re-execute on the new build after an upgrade replaces this executable.
     fn watch_for_upgrade() {
         let Ok(mut watcher) = cordmic::upgrade::Watcher::current() else {
@@ -703,13 +681,13 @@ mod macos {
             eprintln!("cordmic-menubar must run on the main thread");
             std::process::exit(1);
         };
-        let legacy = cordmic::launch::remove_legacy_daemon().unwrap_or_else(|err| {
-            eprintln!("Could not remove the old daemon agent: {err}");
-            false
-        });
         // One Cordmic per user. Opening it again shows the running one's
         // Settings, the way a Mac app comes forward when reopened.
-        let Some(server) = claim_socket(legacy) else {
+        let server = control::bind().unwrap_or_else(|err| {
+            eprintln!("Error: {err}");
+            std::process::exit(1);
+        });
+        let Some(server) = server else {
             if control::client(control::Action::Settings).is_err() {
                 eprintln!("Cordmic is already running.");
             }

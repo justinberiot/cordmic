@@ -12,11 +12,11 @@ A macOS menu-bar app that reads and changes Discord's self-mute through Discord'
 - `src/setup.rs`: connecting with saved credentials (`connect_saved`), and first-run setup (wait for Discord, check the Application ID, authorize, save).
 - `src/session.rs`, `src/rpc.rs`, `src/ipc.rs`: Discord RPC over its IPC socket (framing, handshake, commands, non-blocking polling).
 - `src/auth.rs`, `src/config.rs`: OAuth token exchange and refresh, Keychain items, `config.toml`.
-- `src/launch.rs`: the login item (one LaunchAgent, `local.cordmic.menubar`), removal of Cordmic 0.1's `local.cordmic.daemon`, the Homebrew `opt` path, app-bundle detection.
+- `src/launch.rs`: the login item (one LaunchAgent, `local.cordmic.menubar`), the Homebrew `opt` path, app-bundle detection.
 - `src/dictation.rs`: muting while Hex dictates. `HexLog` follows Hex's internal `live.ndjson` state lines (from its end; handles Hex trimming the file; treats a Hex whose process is gone as not dictating). `AutoMute` is the state machine that mutes and restores only what it changed; the Discord thread runs it on `Command::Dictation`, fed by a 100 ms watcher thread in the app.
 - `src/upgrade.rs`: re-executes the running app on the new build after its executable is replaced.
 - `src/hotkey.rs`: shortcut parsing and the one `Hotkey` (global-hotkey; AppKit's event loop delivers the presses): switch with fallback to the previous shortcut, suspend while recording.
-- `src/main.rs`: the `cordmic` CLI (`status`, `mute`, `unmute`, `toggle`, `watch`, `doctor`, `launch install|uninstall`, and a `daemon` shim that retires 0.1's agent).
+- `src/main.rs`: the `cordmic` CLI (`status`, `mute`, `unmute`, `toggle`, `watch`, `doctor`, `launch install|uninstall`).
 - `scripts/build-app.sh`, `scripts/install-app.sh`: build and install `Cordmic.app`. `build-app.sh` signs with the "Cordmic Self-Signed" identity when `scripts/create-signing-identity.sh` has created it (a stable signature keeps Keychain "Always Allow" across builds, after Tinycast's approach), else ad-hoc. It finds the login Keychain from the account, not `HOME`, because Homebrew builds with a temporary `HOME`. The Homebrew formula lives in the separate `homebrew-tap` repository and runs `build-app.sh`.
 
 ## Commands

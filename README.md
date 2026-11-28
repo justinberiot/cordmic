@@ -35,7 +35,7 @@ You need macOS 11 or newer and the Discord desktop app.
 
 ```sh
 brew tap justinberiot/tap git@github.com:justinberiot/homebrew-tap.git
-brew install --HEAD cordmic
+brew install cordmic
 ln -sfn "$(brew --prefix)/opt/cordmic/Cordmic.app" ~/Applications/Cordmic.app
 ```
 
@@ -102,7 +102,7 @@ While Discord isn't running, `status`, `mute`, `unmute` and `toggle` exit with a
 
 ## Update and uninstall
 
-Update with `brew upgrade --fetch-HEAD cordmic`, or `git pull && ./scripts/install-app.sh`. The running Cordmic switches to the new build by itself within a few seconds.
+Update with `brew upgrade cordmic`, or `git pull && ./scripts/install-app.sh`. The running Cordmic switches to the new build by itself within a few seconds.
 
 To uninstall:
 
@@ -128,4 +128,4 @@ The Client Secret and tokens stay in Keychain until you delete the `cordmic.disc
 - [docs/development.md](docs/development.md): building, running a development copy, checks, signing, and how Cordmic works inside
 - [AGENTS.md](AGENTS.md): engineering rules for contributors and coding agents
 
-Cordmic isn't affiliated with or endorsed by Discord.
+MIT licensed. Cordmic isn't affiliated with or endorsed by Discord.

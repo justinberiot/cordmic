@@ -12,9 +12,8 @@ if [ -e "$DEST" ]; then
         printf 'Error: refusing to replace non-cordmic app at %s.\n' "$DEST" >&2
         exit 1
     fi
-    # Stop the installed Cordmic (and Cordmic 0.1's separate daemon) first.
-    if [ -f "$HOME/Library/LaunchAgents/local.cordmic.daemon.plist" ] || \
-       [ -f "$HOME/Library/LaunchAgents/local.cordmic.menubar.plist" ]; then
+    # Stop the installed Cordmic first.
+    if [ -f "$HOME/Library/LaunchAgents/local.cordmic.menubar.plist" ]; then
         "$DEST/Contents/MacOS/cordmic" launch uninstall
     fi
     rm -rf "$DEST"

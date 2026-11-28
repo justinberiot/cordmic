@@ -117,15 +117,6 @@ fn print_control(action: control::Action) -> Result<(), Box<dyn Error>> {
     }
 }
 
-// Cordmic 0.1's LaunchAgent ran `cordmic daemon`. After an upgrade it restarts
-// on this build: remove that agent (which stops this process) and leave the
-// work to the app, instead of failing and being restarted every 15 seconds.
-#[cfg(target_os = "macos")]
-fn legacy_daemon() -> Result<(), Box<dyn Error>> {
-    launch::remove_legacy_daemon()?;
-    Ok(())
-}
-
 fn run() -> Result<(), Box<dyn Error>> {
     let mut args = env::args().skip(1);
     match args.next().as_deref() {
@@ -145,8 +136,6 @@ fn run() -> Result<(), Box<dyn Error>> {
             Some("uninstall") if args.next().is_none() => launch::uninstall(),
             _ => Err(usage().into()),
         },
-        #[cfg(target_os = "macos")]
-        Some("daemon") if args.next().is_none() => legacy_daemon(),
         _ => Err(usage().into()),
     }
 }

@@ -10,8 +10,6 @@ use std::process::{Command, Stdio};
 // The label dates from when the app was only the menu bar; kept so existing
 // installs upgrade in place.
 const APP_LABEL: &str = "local.cordmic.menubar";
-// Cordmic 0.1 ran Discord in a separate daemon; the app does that work now.
-const LEGACY_DAEMON_LABEL: &str = "local.cordmic.daemon";
 
 fn plist_path(label: &str) -> Result<PathBuf, Box<dyn Error>> {
     let home = env::var_os("HOME").ok_or("HOME is not set")?;
@@ -162,7 +160,6 @@ fn app_executable() -> Result<PathBuf, Box<dyn Error>> {
 
 /// Start Cordmic at login, and now if it is not running. Safe to repeat.
 pub fn install() -> Result<(), Box<dyn Error>> {
-    remove_legacy_daemon()?;
     let app = app_executable()?;
     let log = crate::control::private_directory(true)?.join("cordmic.log");
     let path = plist_path(APP_LABEL)?;
@@ -217,39 +214,16 @@ pub fn stop_starting_at_login() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Remove Cordmic 0.1's separate daemon agent. Returns whether it existed.
-pub fn remove_legacy_daemon() -> Result<bool, Box<dyn Error>> {
-    let path = plist_path(LEGACY_DAEMON_LABEL)?;
-    let had_file = path.exists();
-    if had_file {
-        check_label(&path, LEGACY_DAEMON_LABEL)?;
-        // Delete first: launchd must not find it again if bootout stops us.
-        fs::remove_file(&path)?;
-    }
-    let was_loaded = loaded(LEGACY_DAEMON_LABEL);
-    if was_loaded {
-        bootout(LEGACY_DAEMON_LABEL)?;
-    }
-    if had_file || was_loaded {
-        println!("Removed {LEGACY_DAEMON_LABEL}: the app now connects to Discord itself.");
-    }
-    Ok(had_file || was_loaded)
-}
-
 /// Stop starting Cordmic at login, and stop it if launchd started it.
 pub fn uninstall() -> Result<(), Box<dyn Error>> {
-    let mut removed = remove_legacy_daemon()?;
     let path = plist_path(APP_LABEL)?;
-    if path.exists() {
-        check_label(&path, APP_LABEL)?;
-        bootout(APP_LABEL)?;
-        fs::remove_file(&path)?;
-        println!("Removed {APP_LABEL}");
-        removed = true;
-    }
-    if !removed {
+    if !path.exists() {
         return Err("Cordmic does not start at login".into());
     }
+    check_label(&path, APP_LABEL)?;
+    bootout(APP_LABEL)?;
+    fs::remove_file(&path)?;
+    println!("Removed {APP_LABEL}");
     if crate::control::running() {
         println!("Cordmic is still running; quit it from its menu.");
     }

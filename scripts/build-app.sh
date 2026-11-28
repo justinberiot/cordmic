@@ -7,6 +7,12 @@ CONTENTS="$APP/Contents"
 MACOS="$CONTENTS/MacOS"
 
 cd "$ROOT"
+# The app's version is the package version in Cargo.toml.
+VERSION=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+case "$VERSION" in
+    [0-9]*.[0-9]*.[0-9]*) ;;
+    *) printf 'Error: no version found in Cargo.toml.\n' >&2; exit 1 ;;
+esac
 cargo build --release --bins
 rm -rf "$APP"
 mkdir -p "$MACOS"
@@ -24,7 +30,7 @@ for size in 16 32 128 256 512; do
 done
 iconutil -c icns "$ICONSET" -o "$RESOURCES/AppIcon.icns"
 rm -rf "$(dirname "$ICONSET")"
-cat >"$CONTENTS/Info.plist" <<'PLIST'
+cat >"$CONTENTS/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -35,8 +41,8 @@ cat >"$CONTENTS/Info.plist" <<'PLIST'
     <key>CFBundleIdentifier</key><string>local.cordmic</string>
     <key>CFBundleName</key><string>Cordmic</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.1.0</string>
-    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleShortVersionString</key><string>$VERSION</string>
+    <key>CFBundleVersion</key><string>$VERSION</string>
     <key>LSMinimumSystemVersion</key><string>11.0</string>
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>

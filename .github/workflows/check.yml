@@ -1,0 +1,35 @@
+name: Check
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    # Cordmic is macOS-only: only a Mac builds the app and its tests.
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      # rust-toolchain.toml pins the toolchain; rustup installs it on first use.
+      - name: Toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Format, Clippy and tests
+        run: scripts/check
+      - name: Build Cordmic.app
+        run: |
+          scripts/build-app.sh
+          plutil -lint target/release/Cordmic.app/Contents/Info.plist
+          codesign --verify --deep --strict target/release/Cordmic.app
+          test -f target/release/Cordmic.app/Contents/Resources/AppIcon.icns

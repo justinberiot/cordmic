@@ -1,7 +1,10 @@
 [package]
 name = "cordmic"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
+description = "Mute Discord from a global shortcut on your Mac, and while dictating with Hex"
+license = "MIT"
+repository = "https://github.com/justinberiot/cordmic"
 # File::try_lock needs 1.89.
 rust-version = "1.89"
 
