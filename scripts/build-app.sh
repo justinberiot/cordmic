@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 APP="$ROOT/target/release/Cordmic.app"
 CONTENTS="$APP/Contents"
 MACOS="$CONTENTS/MacOS"
@@ -31,5 +31,23 @@ cat >"$CONTENTS/Info.plist" <<'PLIST'
 </plist>
 PLIST
 plutil -lint "$CONTENTS/Info.plist" >/dev/null
-codesign --force --deep --sign - "$APP" >/dev/null
-printf 'Built %s\n' "$APP"
+
+# Sign with the stable self-signed identity when it exists
+# (scripts/create-signing-identity.sh), so macOS keeps "Always Allow" for
+# Cordmic's Keychain items across builds; otherwise ad-hoc. Homebrew builds
+# with a temporary HOME, so find the login Keychain from the account itself.
+IDENTITY=${CORDMIC_SIGNING_IDENTITY:-Cordmic Self-Signed}
+USER_HOME=$(dscl . -read "/Users/$(id -un)" NFSHomeDirectory 2>/dev/null | awk '{print $2}')
+KEYCHAIN="${USER_HOME:-$HOME}/Library/Keychains/login.keychain-db"
+SIGNED="ad-hoc"
+if security find-identity -p codesigning "$KEYCHAIN" 2>/dev/null | grep -Fq "\"$IDENTITY\""; then
+    if codesign --force --deep --keychain "$KEYCHAIN" --sign "$IDENTITY" "$APP" >/dev/null 2>&1; then
+        SIGNED="$IDENTITY"
+    else
+        printf 'Warning: could not sign with "%s"; signing ad-hoc.\n' "$IDENTITY" >&2
+    fi
+fi
+if [ "$SIGNED" = "ad-hoc" ]; then
+    codesign --force --deep --sign - "$APP" >/dev/null
+fi
+printf 'Built %s (signed: %s)\n' "$APP" "$SIGNED"

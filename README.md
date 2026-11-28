@@ -34,7 +34,7 @@ With Rust, Cargo, and the Xcode Command Line Tools installed, run this from a ch
 ./scripts/install-app.sh
 ```
 
-It builds both release binaries, creates an ad-hoc signed `Cordmic.app`, and copies it to `~/Applications/Cordmic.app`. Run the same command after pulling changes; it upgrades the existing installation.
+It builds both release binaries, creates `Cordmic.app`, and copies it to `~/Applications/Cordmic.app`. Run the same command after pulling changes; it upgrades the existing installation.
 
 ## Set up
 
@@ -46,6 +46,16 @@ Open Cordmic from `~/Applications`; the install script opens it for you the firs
 4. Approve Cordmic in the Discord window.
 
 Cordmic then connects, starts at each login, and confirms with "Cordmic is ready". macOS may ask whether Cordmic can access its Keychain items; choose **Always Allow**.
+
+### Stop the Keychain prompt after updates (optional)
+
+By default each build is signed ad-hoc, with a signature that changes every time, so macOS asks again for Keychain access after each rebuild or `brew upgrade`. Create a stable signing identity once on your Mac:
+
+```sh
+scripts/create-signing-identity.sh
+```
+
+It adds a self-signed "Cordmic Self-Signed" code-signing certificate to your login Keychain, usable by `codesign` only. From then on, `build-app.sh` (and so the install script and the Homebrew formula) signs with it, and "Always Allow" sticks across updates after one last prompt. It is not an Apple Developer ID and notarizes nothing: it only matters on the Mac that builds Cordmic. Anything that can sign with it could read Cordmic's Keychain items, so don't export it to other apps.
 
 To authorize again or switch to a different Discord application, open **Settings…** (⌘,) from the menu and click **Authorize**. Settings never shows the saved Client Secret; leave the field empty to keep it.
 
