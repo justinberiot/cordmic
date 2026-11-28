@@ -34,8 +34,7 @@ You need macOS 11 or newer and the Discord desktop app.
 **With Homebrew** (builds Cordmic on your Mac):
 
 ```sh
-brew tap justinberiot/tap git@github.com:justinberiot/homebrew-tap.git
-brew install cordmic
+brew install justinberiot/tap/cordmic
 ln -sfn "$(brew --prefix)/opt/cordmic/Cordmic.app" ~/Applications/Cordmic.app
 ```
 
@@ -44,7 +43,7 @@ The last line puts Cordmic in `~/Applications`, so Finder and Spotlight find it.
 **From source**, with Rust and the Xcode Command Line Tools:
 
 ```sh
-git clone git@github.com:justinberiot/cordmic.git && cd cordmic
+git clone https://github.com/justinberiot/cordmic.git && cd cordmic
 ./scripts/install-app.sh
 ```
 
