@@ -12,6 +12,18 @@ rm -rf "$APP"
 mkdir -p "$MACOS"
 cp target/release/cordmic "$MACOS/cordmic"
 cp target/release/cordmic-menubar "$MACOS/cordmic-menubar"
+
+# App icon: every size macOS asks for, from the one 1024 px master.
+RESOURCES="$CONTENTS/Resources"
+ICONSET=$(mktemp -d)/AppIcon.iconset
+mkdir -p "$RESOURCES" "$ICONSET"
+for size in 16 32 128 256 512; do
+    sips -z "$size" "$size" assets/AppIcon.png --out "$ICONSET/icon_${size}x${size}.png" >/dev/null
+    double=$((size * 2))
+    sips -z "$double" "$double" assets/AppIcon.png --out "$ICONSET/icon_${size}x${size}@2x.png" >/dev/null
+done
+iconutil -c icns "$ICONSET" -o "$RESOURCES/AppIcon.icns"
+rm -rf "$(dirname "$ICONSET")"
 cat >"$CONTENTS/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -19,6 +31,7 @@ cat >"$CONTENTS/Info.plist" <<'PLIST'
 <dict>
     <key>CFBundleDevelopmentRegion</key><string>en</string>
     <key>CFBundleExecutable</key><string>cordmic-menubar</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundleIdentifier</key><string>local.cordmic</string>
     <key>CFBundleName</key><string>Cordmic</string>
     <key>CFBundlePackageType</key><string>APPL</string>

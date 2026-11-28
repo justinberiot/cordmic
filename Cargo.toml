@@ -27,7 +27,7 @@ objc2 = "0.6"
 # The Objective-C block for Settings' key monitor while recording a shortcut.
 block2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSDate", "NSGeometry", "NSNotification", "NSObject", "NSString", "NSTimer"] }
-objc2-app-kit = { version = "0.3", features = ["block2", "NSAlert", "NSApplication", "NSBox", "NSButton", "NSCell", "NSColor", "NSControl", "NSEvent", "NSFont", "NSGraphics", "NSImage", "NSImageView", "NSMenu", "NSMenuItem", "NSPasteboard", "NSResponder", "NSSecureTextField", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSSwitch", "NSText", "NSTextField", "NSView", "NSVisualEffectView", "NSWindow"] }
+objc2-app-kit = { version = "0.3", features = ["block2", "NSAlert", "NSApplication", "NSBezierPath", "NSBox", "NSButton", "NSCell", "NSColor", "NSControl", "NSEvent", "NSFont", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageView", "NSMenu", "NSMenuItem", "NSPasteboard", "NSResponder", "NSSecureTextField", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSSwitch", "NSText", "NSTextField", "NSView", "NSVisualEffectView", "NSWindow"] }
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

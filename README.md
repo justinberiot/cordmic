@@ -93,11 +93,7 @@ Quit and reopen Cordmic after editing the file by hand.
 
 ## Using Cordmic
 
-The icon shows:
-
-- a waveform while unmuted;
-- a crossed-out waveform while muted;
-- an exclamation mark while disconnected.
+The menu bar icon is a smiling microphone; slashed while muted; with its eyes closed while Cordmic is not set up or Discord is not running.
 
 The menu has three items:
 

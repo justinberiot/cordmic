@@ -5,6 +5,8 @@ fn main() {
 }
 
 #[cfg(target_os = "macos")]
+mod glyph;
+#[cfg(target_os = "macos")]
 mod settings;
 
 #[cfg(target_os = "macos")]
@@ -12,6 +14,7 @@ mod macos {
     //! Cordmic itself: the status item, Settings and the global shortcut on the
     //! main thread; the Discord connection and control socket on the
     //! "discord" thread; and a thread that forwards shortcut presses to it.
+    use crate::glyph::{self, Glyph};
     use crate::settings::{self, Event, SettingsWindow, Tab};
     use block2::RcBlock;
     use cordmic::control::{self, Command, Notice, State};
@@ -22,7 +25,7 @@ mod macos {
     use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send, sel};
     use objc2_app_kit::{
         NSAlert, NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSEvent,
-        NSEventMask, NSEventModifierFlags, NSEventType, NSImage, NSMenu, NSMenuItem, NSStatusBar,
+        NSEventMask, NSEventModifierFlags, NSEventType, NSMenu, NSMenuItem, NSStatusBar,
         NSStatusItem,
     };
     use objc2_foundation::{
@@ -526,32 +529,16 @@ mod macos {
                 return;
             };
             self.refresh_action_item();
-            let (symbol, description, fallback) = match state {
-                State::Connected { muted: true } => {
-                    ("waveform.slash", "Discord microphone muted", "●")
-                }
-                State::Connected { muted: false } => {
-                    ("waveform", "Discord microphone unmuted", "○")
-                }
-                State::Disconnected if !configured() => {
-                    ("exclamationmark.circle", "Cordmic is not set up", "!")
-                }
-                State::Disconnected => ("exclamationmark.circle", "Discord disconnected", "!"),
+            let (glyph, description) = match state {
+                State::Connected { muted: true } => (Glyph::Muted, "Discord microphone muted"),
+                State::Connected { muted: false } => (Glyph::Unmuted, "Discord microphone unmuted"),
+                State::Disconnected if !configured() => (Glyph::Asleep, "Cordmic is not set up"),
+                State::Disconnected => (Glyph::Asleep, "Discord disconnected"),
             };
-            let description = NSString::from_str(description);
-            if let Some(image) = NSImage::imageWithSystemSymbolName_accessibilityDescription(
-                &NSString::from_str(symbol),
-                Some(&description),
-            ) {
-                image.setTemplate(true);
-                if let Some(button) = status_item.button(self.mtm()) {
-                    button.setTitle(ns_string!(""));
-                    button.setImage(Some(&image));
-                }
-            } else if let Some(button) = status_item.button(self.mtm()) {
-                button.setImage(None);
-                button.setTitle(&NSString::from_str(fallback));
+            if let Some(button) = status_item.button(self.mtm()) {
+                button.setImage(Some(&glyph::image(glyph, description)));
             }
+            let description = NSString::from_str(description);
             #[allow(deprecated)]
             status_item.setToolTip(Some(&description));
         }
