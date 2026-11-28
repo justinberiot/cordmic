@@ -2,12 +2,13 @@
 
 # Cordmic
 
-Mute Discord from anywhere on your Mac. Cordmic is a small menu bar app with a global shortcut that mutes and unmutes your Discord microphone, and shows whether you're muted at a glance.
+Mute Discord from anywhere on your Mac. Cordmic is a small menu bar app with a global shortcut that mutes and unmutes your Discord microphone, shows whether you're muted at a glance, and can mute you automatically while you dictate with [Hex](https://anoma.ly/hex).
 
 ## How it works
 
 - press **⌃⌥M** in any app to mute or unmute Discord, without switching to it
 - the menu bar mic smiles while you're unmuted, is slashed while you're muted, and closes its eyes while Discord isn't running
+- turn on **Mute while dictating with Hex** and the call stops hearing your dictations: Cordmic mutes while Hex records, then puts your mic back
 - Cordmic changes Discord's real mute, so Discord, the menu bar and your shortcut always agree
 - nothing to babysit: it starts at login, waits for Discord, and reconnects when Discord restarts
 
