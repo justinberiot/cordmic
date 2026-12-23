@@ -648,7 +648,7 @@ mod macos {
         });
     }
 
-    // Re-execute on the new build after an upgrade replaces this executable.
+    // Restart on the new build after an upgrade replaces this executable.
     fn watch_for_upgrade() {
         let Ok(mut watcher) = cordmic::upgrade::Watcher::current() else {
             return;
@@ -658,7 +658,7 @@ mod macos {
                 thread::sleep(cordmic::upgrade::CHECK_INTERVAL);
                 if watcher.replaced(Instant::now()) {
                     eprintln!("A new Cordmic build was installed; restarting.");
-                    let err = watcher.exec();
+                    let err = watcher.restart(cordmic::launch::started_by_launchd());
                     eprintln!("Could not restart on the new build: {err}");
                     return;
                 }
@@ -672,12 +672,29 @@ mod macos {
             eprintln!("cordmic-menubar must run on the main thread");
             std::process::exit(1);
         };
+        // An older Cordmic became this build in place, which leaves no menu bar
+        // item. Start again as a new process.
+        if cordmic::upgrade::reexecuted() {
+            let restarted = cordmic::upgrade::Watcher::current()
+                .map(|watcher| watcher.restart(cordmic::launch::started_by_launchd()));
+            let (Ok(err) | Err(err)) = restarted;
+            eprintln!("Could not restart as a new process: {err}");
+        }
         // One Cordmic per user. Opening it again shows the running one's
         // Settings, the way a Mac app comes forward when reopened.
-        let server = control::bind().unwrap_or_else(|err| {
-            eprintln!("Error: {err}");
-            std::process::exit(1);
-        });
+        let bind = || {
+            control::bind().unwrap_or_else(|err| {
+                eprintln!("Error: {err}");
+                std::process::exit(1);
+            })
+        };
+        let mut server = bind();
+        // After an upgrade, the previous build is still letting go of it.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while server.is_none() && cordmic::upgrade::restarted() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(100));
+            server = bind();
+        }
         let Some(server) = server else {
             if control::client(control::Action::Settings).is_err() {
                 eprintln!("Cordmic is already running.");

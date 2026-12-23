@@ -230,6 +230,12 @@ pub fn uninstall() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// Whether launchd runs this process as the login item, so an unsuccessful
+/// exit starts it again. launchd names the job in the environment.
+pub fn started_by_launchd() -> bool {
+    env::var_os("XPC_SERVICE_NAME").is_some_and(|name| name == APP_LABEL)
+}
+
 /// Whether this executable runs from inside a Cordmic.app bundle, such as the
 /// installed app or the Homebrew formula's app, rather than a development build.
 pub fn running_from_app() -> bool {
