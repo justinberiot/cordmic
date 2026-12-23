@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::error::Error;
 use std::time::Duration;
 
+#[cfg(target_os = "macos")]
 const SERVICE: &str = "cordmic.discord.oauth";
 const TOKEN_URL: &str = "https://discord.com/api/oauth2/token";
 

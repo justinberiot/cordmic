@@ -9,7 +9,7 @@ use std::path::PathBuf;
 pub const REDIRECT_URI: &str = "http://127.0.0.1/callback";
 pub const DEFAULT_SHORTCUT: &str = "Ctrl+Alt+M";
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub client_id: String,
@@ -33,9 +33,9 @@ pub fn load() -> Result<Config, Box<dyn Error>> {
             .map_err(|err| format!("Cordmic is not set up (open Cordmic.app): {err}"))?,
     )?;
     validate_id(&config.client_id)?;
-    #[cfg(target_os = "macos")]
     if let Some(ref shortcut) = config.shortcut {
-        crate::hotkey::parse(shortcut)?;
+        crate::shortcut::Chord::parse(shortcut)
+            .map_err(|why| format!("shortcut {shortcut:?} in config.toml: {why}"))?;
     }
     Ok(config)
 }

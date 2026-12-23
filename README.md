@@ -29,7 +29,7 @@ Mute Discord from anywhere on your Mac. Cordmic is a small menu bar app with a g
 
 ## Install
 
-You need macOS 11 or newer and the Discord desktop app.
+You need macOS 13 or newer and the Discord desktop app.
 
 **With Homebrew** (builds Cordmic on your Mac):
 

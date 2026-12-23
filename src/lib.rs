@@ -2,8 +2,6 @@ pub mod auth;
 pub mod config;
 pub mod control;
 pub mod dictation;
-#[cfg(target_os = "macos")]
-pub mod hotkey;
 pub mod ipc;
 #[cfg(target_os = "macos")]
 pub mod launch;

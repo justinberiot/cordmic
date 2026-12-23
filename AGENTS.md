@@ -4,10 +4,14 @@ A macOS menu-bar app that reads and changes Discord's self-mute through Discord'
 
 ## Map
 
-- `src/bin/cordmic-menubar/main.rs`: Cordmic. Main thread: status item, menu, Edit menu, global shortcut. The `discord` thread runs `control::serve`. A third thread forwards shortcut presses to it; channels carry commands in and state out. Also the single-instance check and the upgrade restart.
-- `src/bin/cordmic-menubar/glyph.rs`: the menu bar icon, drawn as vector paths (template image, 18 pt): unmuted, muted (slashed), asleep (eyes closed). `assets/AppIcon.png` is the 1024 px app icon master; `build-app.sh` turns it into `AppIcon.icns`.
-- `src/bin/cordmic-menubar/settings.rs`: the Settings window (⌘,), also first-run setup. A sidebar with two pages: General (shortcut recorder's control, Launch at login, config file) and Discord (connection and Authorize, application, setup steps). `settings/widgets.rs` holds its layout tokens and the page/card/row builders, after Spaceman's design system: change a size by changing a token. It only draws and reads controls; slow work (Discord, Keychain, launchctl) runs on background threads that report `Event`s.
-- `src/shortcut.rs`: shortcuts as stored (`Ctrl+Alt+M`) and shown (`⌃⌥M`), physical key codes, and the recorder state machine (`Recorder::step` returns `Effect`s the delegate carries out).
+- `src/bin/cordmic-menubar/`: Cordmic, on [Rune](https://github.com/anomalyco/rune).
+  - `state.rs`: `App`, what the app knows and does about each input. It reaches the system only through the `Services` trait.
+  - `view.rs`: the Settings window (⌘,), also first-run setup, as a function of `App`. A sidebar with two pages: General (shortcut recorder, Hex, Launch at login, config file) and Discord (connection and Authorize, application, setup steps). Its layout tokens follow Spaceman's design system: change a size by changing a token.
+  - `keycaps.rs`: a shortcut drawn as keys. `motion.rs`: every spring and transition; new elements may fade in, but nothing fades out (it says why).
+  - `tray.rs`: the menu, and the menu bar icon as SVG (template image, 18 pt): unmuted, muted (slashed), asleep (eyes closed). `icons.rs`: Settings' icons. `assets/AppIcon.png` is the 1024 px app icon master; `build-app.sh` turns it into `AppIcon.icns`.
+  - `mac.rs`: the real `Services`, and startup. Main thread: Rune. The `discord` thread runs `control::serve`; others forward its notices, watch Hex and watch for upgrades. Also the single-instance check and the upgrade restart.
+  - `preview.rs`: a fake `Services` with named scenes, for headless renders and `tests.rs`.
+- `src/shortcut.rs`: shortcuts as stored (`Ctrl+Alt+M`) and shown (`⌃⌥M`), and which ones Cordmic accepts. Rune records and registers them.
 - `src/control.rs`: the engine. `bind` claims the socket and lock (one Cordmic per user), `serve` owns the `Link` (the Discord session, reconnect with backoff) and answers the control socket's newline-JSON protocol; also the client side the CLI uses.
 - `src/setup.rs`: connecting with saved credentials (`connect_saved`), and first-run setup (wait for Discord, check the Application ID, authorize, save).
 - `src/session.rs`, `src/rpc.rs`, `src/ipc.rs`: Discord RPC over its IPC socket (framing, handshake, commands, non-blocking polling).
@@ -15,22 +19,24 @@ A macOS menu-bar app that reads and changes Discord's self-mute through Discord'
 - `src/launch.rs`: the login item (one LaunchAgent, `local.cordmic.menubar`), the Homebrew `opt` path, app-bundle detection.
 - `src/dictation.rs`: muting while Hex dictates. `HexLog` follows Hex's internal `live.ndjson` state lines (from its end; handles Hex trimming the file; treats a Hex whose process is gone as not dictating). `AutoMute` is the state machine that mutes and restores only what it changed; the Discord thread runs it on `Command::Dictation`, fed by a 100 ms watcher thread in the app.
 - `src/upgrade.rs`: re-executes the running app on the new build after its executable is replaced.
-- `src/hotkey.rs`: shortcut parsing and the one `Hotkey` (global-hotkey; AppKit's event loop delivers the presses): switch with fallback to the previous shortcut, suspend while recording.
 - `src/main.rs`: the `cordmic` CLI (`status`, `mute`, `unmute`, `toggle`, `watch`, `doctor`, `launch install|uninstall`).
 - `scripts/build-app.sh`, `scripts/install-app.sh`: build and install `Cordmic.app`. `build-app.sh` signs with the "Cordmic Self-Signed" identity when `scripts/create-signing-identity.sh` has created it (a stable signature keeps Keychain "Always Allow" across builds, after Tinycast's approach), else ad-hoc. It finds the login Keychain from the account, not `HOME`, because Homebrew builds with a temporary `HOME`. The Homebrew formula lives in the separate `homebrew-tap` repository and runs `build-app.sh`.
 
 ## Commands
 
-`scripts/check` is the gate: formatting, Clippy with warnings as errors, and every test. Done means it passes on a Mac. The crate is macOS-only: on Linux only `cargo test --lib` builds.
+`scripts/check` is the gate: formatting, Clippy with warnings as errors, and every test. Done means it passes on a Mac. On Linux it covers all but the macOS-only code (`mac.rs`, `launch.rs`, `setup.rs`, Keychain).
+
+Check UI changes headlessly, on any system: `cargo run --bin cordmic-menubar -- --scene NAME --snap out.png` (`--list-scenes`, `--theme light`, `--scale 2`), and look at the image. Add a scene for a new state.
 
 ## Rules
 
 - **Never crash.** Discord's replies, control-socket requests and `config.toml` are untrusted. Return `Result`; no `unwrap`, `expect`, `panic!` or `todo!` outside tests (the crate's lints warn, and `scripts/check` makes warnings errors). Bound reads and allocations sized by input.
-- **Avoid `unsafe`; justify what remains.** Use std or `rustix` for system calls (there is no `libc` dependency). What is left is Carbon FFI in `hotkey.rs` and AppKit calls objc2 cannot check (target-action selectors, window ownership). Every `unsafe` block carries a `// SAFETY:` comment saying why it is sound (`undocumented_unsafe_blocks` is denied); prefer one small wrapper over repeating a call (the menu bar's `add_item`).
+- **Avoid `unsafe`; justify what remains.** Use std or `rustix` for system calls (there is no `libc` dependency). The app forbids it (`#![forbid(unsafe_code)]`): AppKit and Carbon are Rune's job. Any `unsafe` block elsewhere carries a `// SAFETY:` comment saying why it is sound (`undocumented_unsafe_blocks` is denied).
 - **Cordmic outlives Discord.** Discord being closed, restarting or rejecting a command never ends the process: drop the session and reconnect with backoff (2 s doubling to 60 s). Log a disconnect once per state change, not once per attempt. A missing or taken shortcut is shown in the menu, not fatal. Exit only on control-socket failure, or quietly when another Cordmic already runs.
 - **Explicit state machines.** Behaviour with modes (connection, reconnect timing, setup progress) is one `enum` whose variants carry only their own data, plus methods that take the current time as an argument so tests can drive them. No clusters of booleans and `Option`s that encode a mode.
 - **Settings apply at once.** No Save button: a recorded shortcut is registered first and saved only if that succeeds; the login item changes when toggled. Refuse with a reason and keep the previous value rather than leave a half-applied change.
-- **AppKit stays on the main thread; Discord I/O never runs on it.** Other threads talk to it over channels, which `pollState:` drains. Register the shortcut on the main thread.
+- **The UI stays on the main thread; Discord, Keychain and launchctl never run on it.** Other threads reach it only through `AppHandle::update`. Create the menu bar item and register the shortcut on the main thread.
+- **Rune is pre-release.** Pin a `dev` revision, the same on every Rune line in `Cargo.toml`, and render the scenes again after a bump. It needs macOS 13 for its Metal renderer.
 - **Add each dependency with a one-line reason** above it in `Cargo.toml`.
 
 ## Security invariants

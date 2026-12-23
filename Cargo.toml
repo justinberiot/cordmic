@@ -5,8 +5,8 @@ edition = "2024"
 description = "Mute Discord from a global shortcut on your Mac, and while dictating with Hex"
 license = "MIT"
 repository = "https://github.com/justinberiot/cordmic"
-# File::try_lock needs 1.89.
-rust-version = "1.89"
+# What Rune is built and tested with.
+rust-version = "1.99"
 
 [dependencies]
 # Control socket and Discord RPC messages.
@@ -20,17 +20,16 @@ reqwest = { version = "0.12", default-features = false, features = ["blocking", 
 # MSG_PEEK recv, and dup/dup2 of stdout.
 rustix = { version = "1.1", features = ["net", "process", "stdio", "std"] }
 
+# The app's UI: menu bar item, Settings window, global shortcut (Carbon, so it
+# still fires during Secure Input). Pre-release: pin a `dev` revision, the same
+# one on both lines.
+rune = { git = "https://github.com/anomalyco/rune", rev = "8e8f9d427fcb6773800aa33d78c2b2c0b476b7f9" }
+# Rune's buttons, switches and shortcut recorder.
+rune-kit-core = { git = "https://github.com/anomalyco/rune", rev = "8e8f9d427fcb6773800aa33d78c2b2c0b476b7f9", default-features = false }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 # Client Secret and OAuth tokens in the login Keychain.
 keyring = { version = "3.6", default-features = false, features = ["apple-native"] }
-# Carbon global shortcut registration; still fires during Secure Input.
-global-hotkey = "0.8"
-# Menu-bar app and Settings window (AppKit).
-objc2 = "0.6"
-# The Objective-C block for Settings' key monitor while recording a shortcut.
-block2 = "0.6"
-objc2-foundation = { version = "0.3", features = ["NSDate", "NSGeometry", "NSNotification", "NSObject", "NSString", "NSTimer"] }
-objc2-app-kit = { version = "0.3", features = ["block2", "NSAlert", "NSApplication", "NSBezierPath", "NSBox", "NSButton", "NSCell", "NSColor", "NSControl", "NSEvent", "NSFont", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageView", "NSMenu", "NSMenuItem", "NSPasteboard", "NSResponder", "NSSecureTextField", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSSwitch", "NSText", "NSTextField", "NSView", "NSVisualEffectView", "NSWindow"] }
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

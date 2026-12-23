@@ -39,7 +39,18 @@ On a first install, `install-app.sh` opens Cordmic so you can set it up; afterwa
 scripts/check   # formatting, Clippy with warnings as errors, and every test
 ```
 
-Cordmic is macOS-only. On other systems only `cargo test --lib` builds.
+Cordmic is macOS-only. On other systems `scripts/check` covers everything except `mac.rs`, the login item, Keychain and first-run setup, so finish on a Mac.
+
+## Preview Settings without a Mac
+
+Settings is drawn by [Rune](https://github.com/anomalyco/rune), which renders without a display. Given any argument, a debug build shows Settings on made-up data and touches no config, Keychain item or Discord:
+
+```sh
+cargo run --bin cordmic-menubar -- --list-scenes
+cargo run --bin cordmic-menubar -- --scene errors --theme light --scale 2 --snap errors.png
+```
+
+The README's two Settings images are the `general` and `discord` scenes at `--theme dark --scale 2`.
 
 ## Signing
 
@@ -55,9 +66,9 @@ It adds a self-signed "Cordmic Self-Signed" code-signing certificate to your log
 
 Cordmic is one process, `cordmic-menubar`:
 
-- the main thread runs the status item, Settings and the global shortcut;
+- the main thread runs Rune: the menu bar item, Settings and the global shortcut;
 - the `discord` thread owns one authenticated session with Discord's local RPC (over its IPC socket), subscribed to voice settings changes, and serves the `cordmic` command on a user-only Unix socket, `~/Library/Application Support/cordmic/run/control.sock`;
-- small threads forward shortcut presses, follow Hex's state when that setting is on, and restart Cordmic on the new build when an upgrade replaces its executable.
+- small threads forward the engine's notices to the main thread, follow Hex's state when that setting is on, and restart Cordmic on the new build when an upgrade replaces its executable.
 
 The run directory is mode `0700`, the socket and lock `0600`. The lock keeps one Cordmic per user. While Discord is unavailable, Cordmic keeps serving the socket, reports itself disconnected, and reconnects with backoff (2 seconds, doubling to 60).
 
