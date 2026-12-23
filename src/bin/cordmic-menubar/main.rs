@@ -7,6 +7,8 @@ fn main() {
 #[cfg(target_os = "macos")]
 mod glyph;
 #[cfg(target_os = "macos")]
+mod keycaps;
+#[cfg(target_os = "macos")]
 mod settings;
 
 #[cfg(target_os = "macos")]
@@ -14,12 +16,14 @@ mod macos {
     //! Cordmic itself: the status item, Settings and the global shortcut on the
     //! main thread; the Discord connection and control socket on the
     //! "discord" thread; and a thread that forwards shortcut presses to it.
-    use crate::glyph::{self, Glyph};
+    use crate::glyph;
     use crate::settings::{self, Event, SettingsWindow, Tab};
     use block2::RcBlock;
+    use cordmic::config::{self, Saved};
     use cordmic::control::{self, Command, Notice, State};
     use cordmic::hotkey::{self, Hotkey};
     use cordmic::shortcut::{self, Effect, Input, Mods, Recorder};
+    use cordmic::ui::{self, Choice};
     use objc2::rc::Retained;
     use objc2::runtime::{AnyObject, ProtocolObject, Sel};
     use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send, sel};
@@ -87,7 +91,7 @@ mod macos {
                     );
                 }
                 self.apply_saved_shortcut();
-                if !configured() {
+                if config::saved() == Saved::Missing {
                     self.show_settings();
                 }
             }
@@ -185,7 +189,7 @@ mod macos {
                     return;
                 };
                 let on = window.dictation_mute_requested();
-                match cordmic::config::set_mute_while_dictating(on) {
+                match config::set_mute_while_dictating(on) {
                     Ok(()) => self.ivars().mute_while_dictating.store(on, Ordering::Relaxed),
                     Err(err) => eprintln!("Could not save the setting: {err}"),
                 }
@@ -194,7 +198,7 @@ mod macos {
 
             #[unsafe(method(showConfig:))]
             fn show_config(&self, _sender: &AnyObject) {
-                if let Ok(path) = cordmic::config::path() {
+                if let Ok(path) = config::path() {
                     let path = path.to_string_lossy();
                     open(&["/usr/bin/open", "-R", &path]);
                 }
@@ -202,10 +206,12 @@ mod macos {
 
             #[unsafe(method(toggleMute:))]
             fn toggle_mute(&self, _sender: &AnyObject) {
-                if configured() {
-                    let _ = self.ivars().commands.send(Command::Toggle);
-                } else {
-                    self.show_settings();
+                match self.menu().choice {
+                    Choice::Toggle => {
+                        let _ = self.ivars().commands.send(Command::Toggle);
+                    }
+                    Choice::ShowSettings => self.show_settings(),
+                    Choice::Nothing => {}
                 }
             }
 
@@ -279,24 +285,25 @@ mod macos {
                 .get_or_init(|| SettingsWindow::new(self.mtm(), self))
         }
 
+        fn menu(&self) -> ui::Menu {
+            ui::menu(&config::saved(), self.ivars().state.get())
+        }
+
         // Open on Discord until Cordmic is set up, then on General.
         fn show_settings(&self) {
             let window = self.settings();
             window.reload();
             window.set_connection(self.ivars().state.get());
             self.refresh_recorder();
-            let tab = if configured() {
-                Tab::General
-            } else {
-                Tab::Discord
+            let tab = match config::saved() {
+                Saved::Missing => Tab::Discord,
+                Saved::Unusable(_) | Saved::Ready(_) => Tab::General,
             };
             window.show(self.mtm(), tab);
         }
 
         fn saved_shortcut() -> Option<String> {
-            cordmic::config::load()
-                .ok()
-                .and_then(|config| config.shortcut)
+            config::load().ok().and_then(|config| config.shortcut)
         }
 
         // Register the shortcut config.toml names (at launch, after setup).
@@ -319,19 +326,13 @@ mod macos {
             let Some(item) = self.ivars().action_item.get() else {
                 return;
             };
-            let state = self.ivars().state.get();
-            let (title, enabled) = match state {
-                _ if !configured() => ("Set Up Cordmic…", true),
-                State::Connected { muted: true } => ("Unmute", true),
-                State::Connected { muted: false } => ("Mute", true),
-                State::Disconnected => ("Waiting for Discord", false),
-            };
-            item.setTitle(&NSString::from_str(title));
-            item.setEnabled(enabled);
+            let menu = self.menu();
+            item.setTitle(&NSString::from_str(menu.title));
+            item.setEnabled(menu.choice != Choice::Nothing);
             // Only a working shortcut is shown; Settings explains a broken one.
             let chord = Self::saved_shortcut()
                 .filter(|_| self.ivars().shortcut_error.borrow().is_none())
-                .filter(|_| matches!(state, State::Connected { .. }))
+                .filter(|_| menu.choice == Choice::Toggle)
                 .and_then(|spec| shortcut::Chord::parse(&spec));
             match chord {
                 Some(chord) => {
@@ -357,17 +358,16 @@ mod macos {
             let Some(window) = self.ivars().settings.get() else {
                 return;
             };
-            if !configured() {
-                return;
-            }
             let recorder = self.ivars().recorder.borrow();
-            let spec = Self::saved_shortcut();
+            let saved = config::saved();
+            let spec = saved.config().and_then(|config| config.shortcut.as_deref());
             let error = self.ivars().shortcut_error.borrow();
-            let listening = recorder.is_listening();
-            let message = recorder
-                .message()
-                .or(if listening { None } else { error.as_deref() });
-            window.set_recorder(&recorder.title(spec.as_deref()), message, listening);
+            let problem = if recorder.is_listening() {
+                recorder.message()
+            } else {
+                error.as_deref()
+            };
+            window.set_recorder(&saved, recorder.face(spec), &recorder.title(spec), problem);
         }
 
         /// Feed the shortcut recorder and carry out what it asks. Returns
@@ -405,7 +405,7 @@ mod macos {
                 Some(hotkey) => hotkey.set(spec.as_deref()),
                 None => Err("global shortcuts are unavailable".into()),
             };
-            let result = registered.and_then(|()| cordmic::config::set_shortcut(spec));
+            let result = registered.and_then(|()| config::set_shortcut(spec));
             match result {
                 Ok(()) => {
                     self.ivars().recorder.borrow_mut().accepted();
@@ -529,16 +529,11 @@ mod macos {
                 return;
             };
             self.refresh_action_item();
-            let (glyph, description) = match state {
-                State::Connected { muted: true } => (Glyph::Muted, "Discord microphone muted"),
-                State::Connected { muted: false } => (Glyph::Unmuted, "Discord microphone unmuted"),
-                State::Disconnected if !configured() => (Glyph::Asleep, "Cordmic is not set up"),
-                State::Disconnected => (Glyph::Asleep, "Discord disconnected"),
-            };
+            let menu = self.menu();
             if let Some(button) = status_item.button(self.mtm()) {
-                button.setImage(Some(&glyph::image(glyph, description)));
+                button.setImage(Some(&glyph::image(menu.glyph, menu.description)));
             }
-            let description = NSString::from_str(description);
+            let description = NSString::from_str(menu.description);
             #[allow(deprecated)]
             status_item.setToolTip(Some(&description));
         }
@@ -586,10 +581,6 @@ mod macos {
             unsafe { item.setTarget(Some(target)) };
         }
         item
-    }
-
-    fn configured() -> bool {
-        cordmic::config::path().is_ok_and(|path| path.exists())
     }
 
     // Accessory apps show no menu bar, but key equivalents still come from the
@@ -711,7 +702,7 @@ mod macos {
         let active_id = Arc::new(AtomicU32::new(0));
         forward_shortcut(active_id.clone(), commands.clone());
         let mute_while_dictating = Arc::new(AtomicBool::new(
-            cordmic::config::load().is_ok_and(|config| config.mute_while_dictating),
+            config::load().is_ok_and(|config| config.mute_while_dictating),
         ));
         watch_dictation(mute_while_dictating.clone(), commands.clone());
         watch_for_upgrade();

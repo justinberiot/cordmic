@@ -40,6 +40,13 @@ impl Mods {
     }
 }
 
+impl Mods {
+    /// One legend per held modifier, in macOS order.
+    fn keys(self) -> Vec<String> {
+        self.symbols().chars().map(String::from).collect()
+    }
+}
+
 /// A key a shortcut can end in: a letter, a digit, or F1–F12.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
@@ -100,6 +107,13 @@ impl Chord {
     /// The form macOS shows, such as `⌃⌥M`.
     pub fn symbols(self) -> String {
         self.mods.symbols() + &self.key.name()
+    }
+
+    /// One legend per key, in macOS order: `⌃`, `⌥`, `M`.
+    pub fn keys(self) -> Vec<String> {
+        let mut keys = self.mods.keys();
+        keys.push(self.key.name());
+        keys
     }
 
     /// The character AppKit uses as a menu item's key equivalent: the
@@ -253,6 +267,17 @@ pub enum Effect {
     Propose(Option<Chord>),
 }
 
+/// What the recorder control shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Face {
+    /// The shortcut, or the modifiers `held` while listening.
+    Keys { legends: Vec<String>, held: bool },
+    /// Listening, with nothing held yet.
+    Listening,
+    /// No shortcut.
+    Empty,
+}
+
 /// The recorder: idle, or listening for a new chord with the modifiers held
 /// so far and why the last chord was refused.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -278,7 +303,25 @@ impl Recorder {
         }
     }
 
-    /// The control's title: the current shortcut, or what listening shows.
+    pub fn face(&self, current: Option<&str>) -> Face {
+        match self {
+            Recorder::Listening { held, .. } if held.any() => Face::Keys {
+                legends: held.keys(),
+                held: true,
+            },
+            Recorder::Listening { .. } => Face::Listening,
+            Recorder::Idle => {
+                current
+                    .and_then(Chord::parse)
+                    .map_or(Face::Empty, |chord| Face::Keys {
+                        legends: chord.keys(),
+                        held: false,
+                    })
+            }
+        }
+    }
+
+    /// What VoiceOver reads for the control: the current shortcut, or what listening shows.
     pub fn title(&self, current: Option<&str>) -> String {
         match self {
             Recorder::Listening { held, .. } if held.any() => format!("{}…", held.symbols()),
@@ -421,6 +464,26 @@ mod tests {
         recorder.accepted();
         assert_eq!(recorder, Recorder::Idle);
         assert_eq!(recorder.title(Some("Ctrl+Alt+M")), "⌃⌥M");
+    }
+
+    #[test]
+    fn shows_keys_held_while_listening() {
+        let mut recorder = Recorder::default();
+        let keys = |legends: &[&str], held| Face::Keys {
+            legends: legends.iter().map(ToString::to_string).collect(),
+            held,
+        };
+        assert_eq!(recorder.face(None), Face::Empty);
+        assert_eq!(
+            recorder.face(Some("Ctrl+Alt+F12")),
+            keys(&["⌃", "⌥", "F12"], false)
+        );
+        recorder.step(Input::Click);
+        assert_eq!(recorder.face(Some("Ctrl+Alt+M")), Face::Listening);
+        recorder.step(Input::Modifiers(CTRL_ALT));
+        assert_eq!(recorder.face(Some("Ctrl+Alt+M")), keys(&["⌃", "⌥"], true));
+        recorder.step(Input::Modifiers(Mods::default()));
+        assert_eq!(recorder.face(None), Face::Listening);
     }
 
     #[test]

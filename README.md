@@ -117,6 +117,7 @@ The Client Secret and tokens stay in Keychain until you delete the `cordmic.disc
 ## Troubleshooting
 
 - **The menu says "Waiting for Discord"**: start Discord. Cordmic retries on its own (every few seconds, backing off to once a minute). If it stays that way with Discord open, run `cordmic doctor` and read `~/Library/Application Support/cordmic/run/cordmic.log`.
+- **The menu says "Fix Configuration…"**: Cordmic can't use `config.toml`. Settings › General says why. Fix the file, then quit and reopen Cordmic, or click **Authorize** in Settings › Discord to replace it.
 - **Authorization fails**: check the Application ID, that the redirect is exactly `http://127.0.0.1/callback`, and that your Discord account owns the application or is one of its testers.
 - **It stopped working after a while**: open Settings › Discord and click **Authorize** again; the saved secret is reused.
 - **No shortcut beside Mute**: another app owns it. Settings says which shortcut failed; record another.

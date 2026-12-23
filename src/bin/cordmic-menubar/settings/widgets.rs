@@ -5,12 +5,13 @@
 //!
 //! Every size is a named token on a 4 pt scale; a new number is a new token.
 //! Pages are flipped views, so frames read top-down.
+use cordmic::ui::{Detail, Tone};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
 use objc2::{MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSBox, NSBoxType, NSButton, NSColor, NSFont, NSImage, NSImageView, NSTextField,
-    NSTitlePosition, NSView,
+    NSBox, NSBoxType, NSButton, NSColor, NSFont, NSImage, NSImageView, NSLineBreakMode,
+    NSTextField, NSTitlePosition, NSView,
 };
 use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize, NSString};
 
@@ -74,30 +75,24 @@ pub fn label(mtm: MainThreadMarker, text: &str, size: f64) -> Retained<NSTextFie
 pub fn detail(mtm: MainThreadMarker, text: &str) -> Retained<NSTextField> {
     let detail = label(mtm, text, 11.0);
     detail.setTextColor(Some(&NSColor::secondaryLabelColor()));
+    detail.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
     detail
 }
 
-pub fn set_detail(field: &NSTextField, text: &str, color: Tone) {
-    field.setStringValue(&NSString::from_str(text));
-    field.setTextColor(Some(&color.color()));
+pub fn set_detail(field: &NSTextField, (text, tone): &Detail) {
+    let text = NSString::from_str(text);
+    field.setStringValue(&text);
+    // The whole text, should the row cut it.
+    field.setToolTip(Some(&text));
+    field.setTextColor(Some(&color(*tone)));
 }
 
-#[derive(Clone, Copy)]
-pub enum Tone {
-    Muted,
-    Good,
-    Warning,
-    Error,
-}
-
-impl Tone {
-    fn color(self) -> Retained<NSColor> {
-        match self {
-            Tone::Muted => NSColor::secondaryLabelColor(),
-            Tone::Good => NSColor::systemGreenColor(),
-            Tone::Warning => NSColor::systemOrangeColor(),
-            Tone::Error => NSColor::systemRedColor(),
-        }
+pub fn color(tone: Tone) -> Retained<NSColor> {
+    match tone {
+        Tone::Muted => NSColor::secondaryLabelColor(),
+        Tone::Good => NSColor::systemGreenColor(),
+        Tone::Warning => NSColor::systemOrangeColor(),
+        Tone::Error => NSColor::systemRedColor(),
     }
 }
 

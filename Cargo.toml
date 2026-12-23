@@ -25,12 +25,13 @@ rustix = { version = "1.1", features = ["net", "process", "stdio", "std"] }
 keyring = { version = "3.6", default-features = false, features = ["apple-native"] }
 # Carbon global shortcut registration; still fires during Secure Input.
 global-hotkey = "0.8"
-# Menu-bar app and Settings window (AppKit).
+# Menu-bar app and Settings window (AppKit). Without default features, which
+# compile bindings to all of AppKit and Foundation.
 objc2 = "0.6"
 # The Objective-C block for Settings' key monitor while recording a shortcut.
 block2 = "0.6"
-objc2-foundation = { version = "0.3", features = ["NSDate", "NSGeometry", "NSNotification", "NSObject", "NSString", "NSTimer"] }
-objc2-app-kit = { version = "0.3", features = ["block2", "NSAlert", "NSApplication", "NSBezierPath", "NSBox", "NSButton", "NSCell", "NSColor", "NSControl", "NSEvent", "NSFont", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageView", "NSMenu", "NSMenuItem", "NSPasteboard", "NSResponder", "NSSecureTextField", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSSwitch", "NSText", "NSTextField", "NSView", "NSVisualEffectView", "NSWindow"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSAttributedString", "NSDate", "NSDictionary", "NSGeometry", "NSNotification", "NSObject", "NSString", "NSTimer"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-core-foundation", "NSAccessibilityProtocols", "NSAlert", "NSApplication", "NSBezierPath", "NSBox", "NSButton", "NSCell", "NSColor", "NSControl", "NSEvent", "NSFont", "NSFontDescriptor", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageView", "NSMenu", "NSMenuItem", "NSParagraphStyle", "NSPasteboard", "NSResponder", "NSRunningApplication", "NSSecureTextField", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSStringDrawing", "NSSwitch", "NSText", "NSTextField", "NSView", "NSVisualEffectView", "NSWindow"] }
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

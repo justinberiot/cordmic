@@ -2,22 +2,13 @@
 //! image. Drawn as vector paths, so it is sharp at every scale, and macOS
 //! colours it for light and dark menu bars. Coordinates are points, y down.
 use block2::RcBlock;
+use cordmic::ui::Glyph;
 use objc2::rc::Retained;
 use objc2::runtime::Bool;
 use objc2_app_kit::{
     NSBezierPath, NSColor, NSCompositingOperation, NSGraphicsContext, NSImage, NSLineCapStyle,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Glyph {
-    /// Smiling, listening.
-    Unmuted,
-    /// Smiling, with a slash.
-    Muted,
-    /// Eyes closed: not set up, or waiting for Discord.
-    Asleep,
-}
 
 const SIZE: f64 = 18.0;
 /// Line width of the holder, stem and slash.

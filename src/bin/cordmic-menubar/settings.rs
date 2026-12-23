@@ -9,24 +9,28 @@
 //! the slow work (Discord, Keychain, launchctl) and report back through `Event`.
 mod widgets;
 
+use crate::keycaps;
+use cordmic::config::{self, Saved};
 use cordmic::control::State;
-use cordmic::{config, launch};
+use cordmic::launch;
+use cordmic::shortcut::Face;
+use cordmic::ui::{self, Setup};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{MainThreadOnly, sel};
 use objc2_app_kit::{
-    NSApplication, NSBackingStoreType, NSBox, NSBoxType, NSButton, NSCellImagePosition, NSColor,
-    NSControlStateValueOff, NSControlStateValueOn, NSFont, NSImage, NSPasteboard,
-    NSSecureTextField, NSSwitch, NSTextAlignment, NSTextField, NSTitlePosition,
-    NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView,
-    NSWindow, NSWindowStyleMask, NSWindowTitleVisibility,
+    NSAccessibility, NSApplication, NSBackingStoreType, NSBox, NSBoxType, NSButton,
+    NSCellImagePosition, NSColor, NSControlStateValueOff, NSControlStateValueOn, NSFont, NSImage,
+    NSImageView, NSPasteboard, NSSecureTextField, NSSwitch, NSTextAlignment, NSTextField,
+    NSTitlePosition, NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState,
+    NSVisualEffectView, NSWindow, NSWindowStyleMask, NSWindowTitleVisibility,
 };
 use objc2_foundation::{MainThreadMarker, NSString, ns_string};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::error::Error;
 use std::sync::mpsc::Sender;
 use std::thread;
-use widgets::{FlippedView, Page, Row, SIDEBAR_W, TITLEBAR_H, Tone, WINDOW, rect, set_detail};
+use widgets::{FlippedView, Page, Row, SIDEBAR_W, TITLEBAR_H, WINDOW, rect, set_detail};
 
 pub const PORTAL_URL: &str = "https://discord.com/developers/applications";
 
@@ -68,13 +72,22 @@ pub struct SettingsWindow {
     authorize: Retained<NSButton>,
     id_field: Retained<NSTextField>,
     secret_field: Retained<NSSecureTextField>,
-    // Authorization is running: the Discord fields stay locked.
-    busy: Cell<bool>,
+    config_detail: Retained<NSTextField>,
+    // Beside the app icon: what Cordmic is doing.
+    status_dot: Retained<NSTextField>,
+    status: Retained<NSTextField>,
+    setup: RefCell<Setup>,
     state: Cell<State>,
 }
 
 const TAB_H: f64 = 28.0;
-const TAB_TOP: f64 = TITLEBAR_H + 24.0;
+/// The app icon at the sidebar's top. The image has a margin of its own.
+const APP_ICON: f64 = 40.0;
+const APP_ICON_X: f64 = 14.0;
+const APP_ICON_Y: f64 = TITLEBAR_H + 8.0;
+const APP_TEXT_X: f64 = APP_ICON_X + APP_ICON + 6.0;
+const STATUS_DOT_W: f64 = 12.0;
+const TAB_TOP: f64 = APP_ICON_Y + APP_ICON + 12.0;
 const TAB_GAP: f64 = 4.0;
 
 fn tab_frame(index: usize) -> objc2_foundation::NSRect {
@@ -158,6 +171,31 @@ impl SettingsWindow {
         selection.setCornerRadius(6.0);
         selection.setFillColor(&NSColor::labelColor().colorWithAlphaComponent(0.1));
         root.addSubview(&selection);
+        if let Some(image) = NSApplication::sharedApplication(mtm).applicationIconImage() {
+            let icon = NSImageView::imageViewWithImage(&image, mtm);
+            icon.setFrame(rect(APP_ICON_X, APP_ICON_Y, APP_ICON, APP_ICON));
+            root.addSubview(&icon);
+        }
+        let name = widgets::label(mtm, "Cordmic", 13.0);
+        name.setFont(Some(&NSFont::boldSystemFontOfSize(13.0)));
+        name.setFrame(rect(
+            APP_TEXT_X,
+            APP_ICON_Y + 3.0,
+            SIDEBAR_W - APP_TEXT_X,
+            17.0,
+        ));
+        root.addSubview(&name);
+        let status_dot = widgets::label(mtm, "●", 8.0);
+        status_dot.setFrame(rect(APP_TEXT_X, APP_ICON_Y + 23.0, STATUS_DOT_W, 12.0));
+        root.addSubview(&status_dot);
+        let status = widgets::detail(mtm, "");
+        status.setFrame(rect(
+            APP_TEXT_X + STATUS_DOT_W,
+            APP_ICON_Y + 20.0,
+            SIDEBAR_W - APP_TEXT_X - STATUS_DOT_W,
+            16.0,
+        ));
+        root.addSubview(&status);
         let general_tab = sidebar_tab(mtm, "General", "gearshape", target, sel!(showGeneral:), 0);
         let discord_tab = sidebar_tab(
             mtm,
@@ -176,6 +214,8 @@ impl SettingsWindow {
         // General
         let mut page = Page::new(mtm, "General");
         let recorder = widgets::button(mtm, "Record Shortcut", target, sel!(recordShortcut:));
+        recorder.setBordered(false);
+        recorder.setImagePosition(NSCellImagePosition::ImageOnly);
         let recorder_detail = widgets::detail(mtm, "");
         let login = NSSwitch::new(mtm);
         // SAFETY: the delegate implements toggleLogin: and outlives the window.
@@ -194,7 +234,7 @@ impl SettingsWindow {
         page.card(vec![
             Row::new("keyboard", "Toggle mute")
                 .detail(&recorder_detail)
-                .control(&recorder, 140.0, 28.0),
+                .control(&recorder, keycaps::WIDTH, keycaps::HEIGHT),
             Row::new("mic.slash", "Mute Discord while dictating with Hex")
                 .detail(&dictation_detail)
                 .control(&dictation_mute, 40.0, 22.0),
@@ -203,19 +243,11 @@ impl SettingsWindow {
                 .control(&login, 40.0, 22.0),
         ]);
         page.section("Configuration");
-        let path = config::path()
-            .map(|path| {
-                let path = path.display().to_string();
-                match std::env::var("HOME") {
-                    Ok(home) if path.starts_with(&home) => path.replacen(&home, "~", 1),
-                    _ => path,
-                }
-            })
-            .unwrap_or_default();
+        let config_detail = widgets::detail(mtm, "");
         let show = widgets::button(mtm, "Show in Finder", target, sel!(showConfig:));
         page.card(vec![
             Row::new("doc.text", "config.toml")
-                .detail(&widgets::detail(mtm, &path))
+                .detail(&config_detail)
                 .control(&show, 130.0, 28.0),
         ]);
         let general = page.view;
@@ -276,7 +308,10 @@ impl SettingsWindow {
             authorize,
             id_field,
             secret_field,
-            busy: Cell::new(false),
+            config_detail,
+            status_dot,
+            status,
+            setup: RefCell::new(Setup::Idle),
             state: Cell::new(State::Disconnected),
         };
         this.select(Tab::General);
@@ -307,8 +342,8 @@ impl SettingsWindow {
 
     /// Refresh the controls from the saved config and login item.
     pub fn reload(&self) {
-        let configured = config::load().ok();
-        if let Some(ref existing) = configured {
+        let saved = config::saved();
+        if let Some(existing) = saved.config() {
             self.id_field
                 .setStringValue(&NSString::from_str(&existing.client_id));
             // The saved secret is never shown; say that it exists instead.
@@ -316,41 +351,29 @@ impl SettingsWindow {
                 .setPlaceholderString(Some(ns_string!("Saved in Keychain")));
         }
         self.secret_field.setStringValue(ns_string!(""));
-        self.recorder.setEnabled(configured.is_some());
-        if configured.is_none() {
-            set_detail(
-                &self.recorder_detail,
-                "Available once Cordmic is connected to Discord",
-                Tone::Muted,
-            );
-        }
+        set_detail(&self.config_detail, &ui::config(&saved, &config_path()));
         self.reload_login(None);
         self.reload_dictation_mute();
         self.set_connection(self.state.get());
     }
 
     pub fn reload_dictation_mute(&self) {
-        let configured = config::load().ok();
-        let on = configured
-            .as_ref()
+        let saved = config::saved();
+        let on = saved
+            .config()
             .is_some_and(|config| config.mute_while_dictating);
         self.dictation_mute.setState(if on {
             NSControlStateValueOn
         } else {
             NSControlStateValueOff
         });
-        self.dictation_mute.setEnabled(configured.is_some());
+        self.dictation_mute.setEnabled(saved.config().is_some());
         let hex_installed = std::env::var_os("HOME").is_some_and(|home| {
             std::path::Path::new(&home)
                 .join("Library/Application Support/hex")
                 .is_dir()
         });
-        let text = if !hex_installed {
-            "Works with Hex (anoma.ly/hex), which isn't set up on this Mac"
-        } else {
-            "Unmutes when you stop, unless you changed it meanwhile"
-        };
-        set_detail(&self.dictation_detail, text, Tone::Muted);
+        set_detail(&self.dictation_detail, &ui::dictation(hex_installed));
     }
 
     pub fn dictation_mute_requested(&self) -> bool {
@@ -367,16 +390,7 @@ impl SettingsWindow {
             NSControlStateValueOff
         });
         self.login.setEnabled(from_app);
-        let (text, tone) = match error {
-            Some(error) => (error, Tone::Error),
-            None if !from_app => (
-                "Only the installed Cordmic.app can launch at login",
-                Tone::Muted,
-            ),
-            None if on => ("Also restarts Cordmic if it crashes", Tone::Muted),
-            None => ("Quit stays quit until you open Cordmic again", Tone::Muted),
-        };
-        set_detail(&self.login_detail, text, tone);
+        set_detail(&self.login_detail, &ui::login(from_app, on, error));
     }
 
     pub fn login_requested(&self) -> bool {
@@ -412,41 +426,52 @@ impl SettingsWindow {
         self.window.isKeyWindow()
     }
 
-    /// The connection row. Authorize is the primary action only while it is
-    /// needed: before setup, or while Discord is not connected.
+    /// Show a new connection state. It replaces the outcome of an earlier
+    /// authorization, but not the progress of a running one.
     pub fn set_connection(&self, state: State) {
         self.state.set(state);
-        if self.busy.get() {
-            return;
+        if !self.setup.borrow().is_running() {
+            self.setup.replace(Setup::Idle);
         }
-        let configured = config::load().is_ok();
-        let (text, tone) = match state {
-            _ if !configured => ("Not set up yet: follow the steps below", Tone::Muted),
-            State::Connected { .. } => ("● Connected to Discord", Tone::Good),
-            State::Disconnected => ("● Waiting for Discord", Tone::Warning),
-        };
-        set_detail(&self.connection, text, tone);
-        let needed = !matches!(state, State::Connected { .. }) || !configured;
-        self.authorize.setKeyEquivalent(if needed {
-            ns_string!("\r")
-        } else {
-            ns_string!("")
-        });
+        self.refresh_connection();
     }
 
-    /// The recorder's keycap title, and its row's second line: a refusal, a
-    /// hint while listening, or how to change it.
-    pub fn set_recorder(&self, title: &str, error: Option<&str>, listening: bool) {
-        self.recorder.setTitle(&NSString::from_str(title));
-        let (text, tone) = match error {
-            Some(error) => (error, Tone::Error),
-            None if listening => (
-                "Press the new keys. Esc cancels, ⌫ removes it.",
-                Tone::Muted,
-            ),
-            None => ("Click the shortcut to change it", Tone::Muted),
+    fn set_setup(&self, setup: Setup) {
+        self.set_editable(!setup.is_running());
+        self.setup.replace(setup);
+        self.refresh_connection();
+    }
+
+    // The sidebar's status and the connection row.
+    fn refresh_connection(&self) {
+        let (saved, state) = (config::saved(), self.state.get());
+        let (status, tone) = ui::status(&saved, state);
+        self.status.setStringValue(&NSString::from_str(status));
+        self.status_dot.setTextColor(Some(&widgets::color(tone)));
+        let detail = ui::connection(&self.setup.borrow(), &saved, state);
+        set_detail(&self.connection, &detail);
+        self.authorize
+            .setKeyEquivalent(if ui::needs_authorizing(&saved, state) {
+                ns_string!("\r")
+            } else {
+                ns_string!("")
+            });
+    }
+
+    /// The recorder's keys, what VoiceOver calls them, and its row's second
+    /// line. `problem`: why a chord was refused or the shortcut isn't working.
+    pub fn set_recorder(&self, saved: &Saved, face: Face, spoken: &str, problem: Option<&str>) {
+        let listening = match face {
+            Face::Listening => true,
+            Face::Keys { held, .. } => held,
+            Face::Empty => false,
         };
-        set_detail(&self.recorder_detail, text, tone);
+        self.recorder.setEnabled(saved.config().is_some());
+        self.recorder.setImage(Some(&keycaps::image(face)));
+        let spoken = NSString::from_str(&format!("Toggle mute shortcut: {spoken}"));
+        self.recorder.setAccessibilityLabel(Some(&spoken));
+        let detail = ui::shortcut(saved, listening, problem);
+        set_detail(&self.recorder_detail, &detail);
     }
 
     fn set_editable(&self, editable: bool) {
@@ -466,32 +491,37 @@ impl SettingsWindow {
             .trim()
             .to_owned();
         if let Err(err) = config::validate_id(&id) {
-            set_detail(&self.connection, &format!("{err}"), Tone::Error);
+            self.set_setup(Setup::Failed(err.to_string()));
             return None;
         }
-        self.busy.set(true);
-        self.set_editable(false);
-        set_detail(&self.connection, "Connecting to Discord…", Tone::Muted);
+        self.set_setup(Setup::Running("Connecting to Discord…".into()));
         Some((id, Some(secret).filter(|secret| !secret.is_empty())))
     }
 
     /// Show authorization progress.
     pub fn apply(&self, event: &Event) {
         match event {
-            Event::Status(text) => set_detail(&self.connection, text, Tone::Muted),
-            Event::Failed(text) => {
-                self.busy.set(false);
-                set_detail(&self.connection, text, Tone::Error);
-                self.set_editable(true);
-            }
+            Event::Status(text) => self.set_setup(Setup::Running(text.clone())),
+            Event::Failed(text) => self.set_setup(Setup::Failed(text.clone())),
             Event::Authorized { .. } => {
-                self.busy.set(false);
-                self.set_editable(true);
+                self.set_setup(Setup::Authorized);
+                // Reloading shows the plain connection state.
                 self.reload();
-                set_detail(&self.connection, "Authorized. Connecting…", Tone::Muted);
+                self.set_setup(Setup::Authorized);
             }
             Event::LoginItem(_) => {}
         }
+    }
+}
+
+fn config_path() -> String {
+    let Ok(path) = config::path() else {
+        return String::new();
+    };
+    let path = path.display().to_string();
+    match std::env::var("HOME") {
+        Ok(home) if path.starts_with(&home) => path.replacen(&home, "~", 1),
+        _ => path,
     }
 }
 
@@ -522,7 +552,8 @@ fn run_authorize(
     secret: Option<String>,
     events: &Sender<Event>,
 ) -> Result<bool, Box<dyn Error>> {
-    let first = config::load().is_err();
+    // Replacing a broken config.toml is not a first setup.
+    let first = config::saved() == Saved::Missing;
     // Read Keychain here, off the main thread: it can block on a prompt.
     let secret = match secret {
         Some(secret) => secret,

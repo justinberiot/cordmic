@@ -9,7 +9,7 @@ use std::path::PathBuf;
 pub const REDIRECT_URI: &str = "http://127.0.0.1/callback";
 pub const DEFAULT_SHORTCUT: &str = "Ctrl+Alt+M";
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub client_id: String,
@@ -38,6 +38,41 @@ pub fn load() -> Result<Config, Box<dyn Error>> {
         crate::hotkey::parse(shortcut)?;
     }
     Ok(config)
+}
+
+/// `config.toml` as the app sees it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Saved {
+    /// Cordmic is not set up.
+    Missing,
+    /// It exists but can't be used, and why, on one line.
+    Unusable(String),
+    Ready(Config),
+}
+
+impl Saved {
+    pub fn config(&self) -> Option<&Config> {
+        match self {
+            Saved::Ready(config) => Some(config),
+            Saved::Missing | Saved::Unusable(_) => None,
+        }
+    }
+}
+
+pub fn saved() -> Saved {
+    let exists = path().is_ok_and(|path| path.exists());
+    classify(load(), exists)
+}
+
+fn classify(loaded: Result<Config, Box<dyn Error>>, exists: bool) -> Saved {
+    match loaded {
+        Ok(config) => Saved::Ready(config),
+        // A TOML error's first line says where; the rest quotes the file.
+        Err(err) if exists => {
+            Saved::Unusable(err.to_string().lines().next().unwrap_or_default().into())
+        }
+        Err(_) => Saved::Missing,
+    }
 }
 
 pub fn save(config: &Config) -> Result<(), Box<dyn Error>> {
@@ -81,4 +116,23 @@ pub fn validate_id(id: &str) -> Result<(), Box<dyn Error>> {
         return Err("Client ID must be a numeric Discord application ID".into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tells_a_broken_config_from_a_missing_one() {
+        let parse = |text: &str| -> Result<Config, Box<dyn Error>> { Ok(toml::from_str(text)?) };
+        assert!(matches!(
+            classify(parse("client_id = \"1\""), true),
+            Saved::Ready(_)
+        ));
+        let Saved::Unusable(why) = classify(parse("client_id = \"1\"\nshortcut = "), true) else {
+            panic!("not unusable");
+        };
+        assert!(why.contains("line 2") && !why.contains('\n'), "{why}");
+        assert_eq!(classify(Err("no file".into()), false), Saved::Missing);
+    }
 }
