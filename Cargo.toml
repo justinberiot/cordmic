@@ -1,6 +1,6 @@
 [package]
 name = "cordmic"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "Mute Discord from a global shortcut on your Mac, and while dictating with Hex"
 license = "MIT"
