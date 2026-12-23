@@ -17,8 +17,9 @@ use objc2_foundation::{
 /// The control; its face sits against the right edge.
 pub const WIDTH: f64 = 172.0;
 pub const HEIGHT: f64 = 32.0;
-/// The focus ring around the tray while listening.
-const RING: f64 = 2.0;
+/// The focus ring around the tray while listening. It hangs outside the row's
+/// right edge, so the keys line up with the other controls.
+pub const RING: f64 = 2.0;
 const KEY_H: f64 = 22.0;
 /// What shows of a cap below its face, and how much of it a held key hides.
 const SKIRT: f64 = 2.0;

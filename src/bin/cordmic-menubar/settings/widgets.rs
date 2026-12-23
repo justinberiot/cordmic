@@ -10,8 +10,8 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
 use objc2::{MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSBox, NSBoxType, NSButton, NSColor, NSFont, NSImage, NSImageView, NSLineBreakMode,
-    NSTextField, NSTitlePosition, NSView,
+    NSAccessibility, NSBox, NSBoxType, NSButton, NSColor, NSFont, NSImage, NSImageView,
+    NSLineBreakMode, NSSwitch, NSTextField, NSTitlePosition, NSView,
 };
 use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize, NSString};
 
@@ -146,6 +146,15 @@ impl Row {
     pub fn detail(mut self, detail: &Retained<NSTextField>) -> Self {
         self.detail = Some(detail.clone());
         self
+    }
+
+    /// A switch at the size this macOS draws it, named after the row for
+    /// VoiceOver.
+    pub fn switch(self, switch: &NSSwitch) -> Self {
+        switch.setAccessibilityLabel(Some(&NSString::from_str(&self.title)));
+        switch.sizeToFit();
+        let size = switch.frame().size;
+        self.control(switch, size.width, size.height)
     }
 
     pub fn control(mut self, control: &NSView, width: f64, height: f64) -> Self {

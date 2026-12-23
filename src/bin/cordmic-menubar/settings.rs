@@ -237,11 +237,14 @@ impl SettingsWindow {
                 .control(&recorder, keycaps::WIDTH, keycaps::HEIGHT),
             Row::new("mic.slash", "Mute Discord while dictating with Hex")
                 .detail(&dictation_detail)
-                .control(&dictation_mute, 40.0, 22.0),
+                .switch(&dictation_mute),
             Row::new("power", "Launch at login")
                 .detail(&login_detail)
-                .control(&login, 40.0, 22.0),
+                .switch(&login),
         ]);
+        let mut origin = recorder.frame().origin;
+        origin.x += keycaps::RING;
+        recorder.setFrameOrigin(origin);
         page.section("Configuration");
         let config_detail = widgets::detail(mtm, "");
         let show = widgets::button(mtm, "Show in Finder", target, sel!(showConfig:));
